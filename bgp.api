@@ -1,0 +1,211 @@
+/* Hey Emacs use -*- mode: C -*- */
+
+option version = "0.1.0";
+import "vnet/interface_types.api";
+import "vnet/ip/ip_types.api";
+
+/** \brief Enable BGP plugin
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoreply define bgp_enable
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Disable BGP plugin
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+autoreply define bgp_disable
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Configure BGP local AS
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param local_as - Local AS number
+*/
+autoreply define bgp_set_local_as
+{
+  u32 client_index;
+  u32 context;
+  u32 local_as;
+};
+
+/** \brief Configure BGP router ID
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param router_id - BGP router ID (IPv4 address)
+*/
+autoreply define bgp_set_router_id
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_address_t router_id;
+};
+
+/** \brief Add BGP peer
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param remote_addr - Remote peer IPv4 address
+    @param local_addr - Local IPv4 address (optional)
+    @param remote_as - Remote AS number
+    @param local_as - Local AS number (0 = use global AS)
+    @param sw_if_index - Software interface index (optional)
+    @param connection_mode - Connection mode (0 = active, 1 = passive)
+*/
+autoreply define bgp_peer_add
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_address_t remote_addr;
+  vl_api_ip4_address_t local_addr;
+  u32 remote_as;
+  u32 local_as [default=0];
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  u8 connection_mode [default=0];
+};
+
+/** \brief Delete BGP peer
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param remote_addr - Remote peer IPv4 address
+*/
+autoreply define bgp_peer_del
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_address_t remote_addr;
+};
+
+/** \brief Announce IPv4 prefix
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param prefix - IPv4 prefix to announce
+    @param next_hop - Next hop IPv4 address (optional)
+*/
+autoreply define bgp_announce_prefix
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  vl_api_ip4_address_t next_hop;
+};
+
+/** \brief Withdraw IPv4 prefix
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param prefix - IPv4 prefix to withdraw
+*/
+autoreply define bgp_withdraw_prefix
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+};
+
+/** \brief Get BGP peer details
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+*/
+define bgp_peer_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief BGP peer details response
+    @param context - sender context, to match reply w/ request
+    @param remote_addr - Remote peer IPv4 address
+    @param local_addr - Local IPv4 address
+    @param remote_as - Remote AS number
+    @param local_as - Local AS number
+    @param state - BGP FSM state
+    @param uptime - Session uptime in seconds
+*/
+define bgp_peer_details
+{
+  u32 context;
+  vl_api_ip4_address_t remote_addr;
+  vl_api_ip4_address_t local_addr;
+  u32 remote_as;
+  u32 local_as;
+  u8 state;
+  u32 uptime;
+};
+
+/** \brief BGP peer state change event
+    @param client_index - opaque cookie to identify the sender
+    @param remote_addr - Remote peer IPv4 address
+    @param state - New BGP FSM state
+*/
+define bgp_peer_state_change_event
+{
+  u32 client_index;
+  vl_api_ip4_address_t remote_addr;
+  u8 state;
+};
+
+service {
+  rpc want_bgp_peer_state_change_events returns want_bgp_peer_state_change_events_reply
+    events bgp_peer_state_change_event;
+};
+
+autoreply define want_bgp_peer_state_change_events
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+/** \brief Announce EVPN MAC/IP route
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param mac_addr - MAC address (6 bytes)
+    @param ip_addr - IP address (optional, IPv4)
+    @param ip_len - IP address length in bits (0, 32, or 128)
+    @param vni - VXLAN Network Identifier
+    @param ethernet_tag - Ethernet Tag ID
+    @param mpls_label - MPLS Label
+    @param next_hop - BGP next hop address
+*/
+autoreply define bgp_announce_evpn_mac_ip
+{
+  u32 client_index;
+  u32 context;
+  u8 mac_addr[6];
+  vl_api_ip4_address_t ip_addr;
+  u8 ip_len;
+  u32 vni;
+  u32 ethernet_tag;
+  u32 mpls_label;
+  vl_api_ip4_address_t next_hop;
+};
+
+/** \brief Announce EVPN Inclusive Multicast Ethernet Tag route
+    @param client_index - opaque cookie to identify the sender
+    @param context - sender context, to match reply w/ request
+    @param vni - VXLAN Network Identifier
+    @param ethernet_tag - Ethernet Tag ID
+    @param originating_router_ip - Originating Router's IP Address
+    @param next_hop - BGP next hop address
+*/
+autoreply define bgp_announce_evpn_imet
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  u32 ethernet_tag;
+  vl_api_ip4_address_t originating_router_ip;
+  vl_api_ip4_address_t next_hop;
+};
+
+/*
+ * Local Variables:
+ * eval: (c-set-style "gnu")
+ * End:
+ */

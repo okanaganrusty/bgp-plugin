@@ -1,0 +1,108 @@
+#include <bgp/bgp.h>
+#include <vlib/vlib.h>
+
+/**
+ * BGP Process Node
+ *
+ * This process node runs periodically on the main thread to handle:
+ * - Keepalive timer checking and sending
+ * - Hold timer checking for peer timeout detection
+ * - Connect retry timer for failed active connections
+ */
+static uword
+bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
+{
+  bgp_main_t *bm = &bgp_main;
+  f64 timeout = 1.0; /* Check every second */
+  uword *event_data = 0;
+
+  while (1)
+    {
+      vlib_process_wait_for_event_or_clock (vm, timeout);
+      (void) vlib_process_get_events (vm, &event_data);
+
+      f64 now = vlib_time_now (vm);
+
+      /* Only process if BGP is enabled */
+      if (bm->app_index == (u32) ~0)
+        {
+          vec_reset_length (event_data);
+          continue;
+        }
+
+      /* Get the worker for main thread */
+      if (vec_len (bm->wrk) > 0)
+        {
+          bgp_session_t *session;
+          u32 thread_index = 0;
+
+          /* Iterate through ALL workers - sessions can be on any worker thread */
+          vec_foreach_index (thread_index, bm->wrk)
+            {
+              bgp_worker_t *wrk = vec_elt_at_index (bm->wrk, thread_index);
+
+              pool_foreach (session, wrk->session_pool)
+            {
+              /* Check keepalive timer for established sessions */
+              if (session->state == BGP_STATE_ESTABLISHED)
+                {
+                  f64 elapsed = now - session->last_keepalive_sent;
+
+                  /* Send keepalive if needed */
+                  if (session->keepalive_time > 0 && session->hold_time > 0)
+                    {
+                      if (elapsed >= session->keepalive_time)
+                        {
+                          vlib_log_info (bgp_main.log_class, "Sending keepalive to %U (elapsed %.2f >= interval %u)",
+                                  format_ip4_address, &session->remote_addr,
+                                  elapsed, session->keepalive_time);
+                          bgp_send_keepalive (session);
+                        }
+                    }
+
+                  /* Check hold timer - if no message received, close session */
+                  if (session->hold_time > 0 &&
+                      (now - session->last_msg_received) >= session->hold_time)
+                    {
+                      /* Use info level to avoid log flooding */
+                      vlib_log_info (bgp_main.log_class,
+                                    "Hold timer expired for peer %U",
+                                    format_ip4_address, &session->remote_addr);
+                      bgp_send_notification (session, BGP_ERR_HOLD_TIMER, 0);
+                      bgp_session_disconnect (session);
+                    }
+                }
+
+              /* Check connect retry timer for failed connections in active mode */
+              if (session->state == BGP_STATE_IDLE ||
+                  session->state == BGP_STATE_ACTIVE)
+                {
+                  bgp_session_handle_connect_retry_timer (session);
+                }
+              }
+            }
+        }
+
+      /* Install best routes into FIB (runs every second on main thread, safe) */
+      bgp_rib_install_best_routes ();
+
+      /* Periodic FIB synchronization (every 60 seconds) */
+      if (bm->fib_sync_enabled)
+        {
+          if ((now - bm->last_fib_sync) >= 60.0)
+            {
+              bgp_rib_sync_from_fib ();
+            }
+        }
+
+      vec_reset_length (event_data);
+    }
+
+  return 0;
+}
+
+VLIB_REGISTER_NODE (bgp_process_node) = {
+  .function = bgp_process_fn,
+  .type = VLIB_NODE_TYPE_PROCESS,
+  .name = "bgp-process",
+};
