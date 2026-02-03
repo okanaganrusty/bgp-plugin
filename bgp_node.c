@@ -64,12 +64,36 @@ bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
                   if (session->hold_time > 0 &&
                       (now - session->last_msg_received) >= session->hold_time)
                     {
-                      /* Use info level to avoid log flooding */
-                      vlib_log_info (bgp_main.log_class,
-                                    "Hold timer expired for peer %U",
-                                    format_ip4_address, &session->remote_addr);
+                      /* Peer likely restarted - log and prepare for reconnection */
+                      vlib_log_warn (bgp_main.log_class,
+                                    "Hold timer expired for peer %U - no messages for %.1f seconds (threshold: %u). "
+                                    "Peer may have restarted. Closing session and preparing reconnection.",
+                                    format_ip4_address, &session->remote_addr,
+                                    now - session->last_msg_received,
+                                    session->hold_time);
+
+                      /* Send notification before closing */
                       bgp_send_notification (session, BGP_ERR_HOLD_TIMER, 0);
+
+                      /* Track restart for exponential backoff */
+                      session->restart_count++;
+
+                      /* Disconnect and transition to IDLE */
                       bgp_session_disconnect (session);
+
+                      /* Schedule reconnection attempt with exponential backoff
+                       * Wait time: min(connect_retry_time * 2^restart_count, 300 seconds) */
+                      f64 backoff = session->connect_retry_time * (1 << (session->restart_count > 5 ? 5 : session->restart_count));
+                      if (backoff > 300.0)
+                        backoff = 300.0;
+
+                      session->next_restart_attempt = now + backoff;
+                      session->connect_retry_timer = now + backoff;
+
+                      vlib_log_info (bgp_main.log_class,
+                                    "Will attempt reconnection to %U in %.1f seconds (restart #%u)",
+                                    format_ip4_address, &session->remote_addr,
+                                    backoff, session->restart_count);
                     }
                 }
 

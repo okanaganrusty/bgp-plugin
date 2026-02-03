@@ -261,6 +261,13 @@ typedef struct bgp_session_t_
   /* Connection mode */
   u8 connection_mode; /* bgp_conn_mode_t */
 
+  /* Peer configuration reference */
+  u32 peer_index; /* Index into peers vector for reconnection */
+
+  /* Reconnection tracking */
+  u32 restart_count;        /* Number of times restarted due to hold timer */
+  f64 next_restart_attempt; /* Time for next restart attempt */
+
   /* Capabilities */
   u8 mp_reach_ipv4_unicast;
   u8 mp_reach_ipv6_unicast;

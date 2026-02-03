@@ -39,6 +39,9 @@ bgp_session_alloc (u32 thread_index)
   session->last_connect_attempt = 0;
   session->state_entered_time = vlib_time_now (vlib_get_main ());
   session->adj_rib_in = 0; /* Initialize adj-RIB-in pool */
+  session->peer_index = ~0; /* No peer assigned yet */
+  session->restart_count = 0;
+  session->next_restart_attempt = 0;
 
   return session;
 }
@@ -124,6 +127,10 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
       session->last_keepalive_sent = vlib_time_now (vlib_get_main ());
       session->last_msg_received = vlib_time_now (vlib_get_main ());
       session->established_time = vlib_time_now (vlib_get_main ());
+
+      /* Reset restart count on successful connection */
+      session->restart_count = 0;
+      session->next_restart_attempt = 0;
 
       {
         bgp_main_t *bm = &bgp_main;
@@ -246,6 +253,9 @@ bgp_session_connect (vlib_main_t *vm, bgp_peer_config_t *peer)
   session->connect_retry_time = peer->connect_retry_time;
   session->sw_if_index = peer->sw_if_index;
   session->connection_mode = peer->connection_mode;
+
+  /* Store peer index for reconnection after restarts */
+  session->peer_index = peer - bm->peers;
 
   /* Active mode - initiate connection */
   /* Setup connection parameters */
@@ -562,6 +572,9 @@ bgp_app_accept_callback (session_t *s)
   session->remote_as = peer->remote_as;
   session->hold_time = peer->hold_time;
   session->keepalive_time = peer->keepalive_time;
+  session->connection_mode = peer->connection_mode;
+  session->sw_if_index = peer->sw_if_index;
+  session->peer_index = peer - bm->peers; /* Store for reconnection */
   session->connection_mode = peer->connection_mode;
 
   /* Set opaque data */
