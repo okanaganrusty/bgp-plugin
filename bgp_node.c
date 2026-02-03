@@ -79,6 +79,24 @@ bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
                 {
                   bgp_session_handle_connect_retry_timer (session);
                 }
+
+              /* Check for sessions stuck in OPEN_SENT or OPEN_CONFIRM for > 10 seconds */
+              if (session->state == BGP_STATE_OPEN_SENT ||
+                  session->state == BGP_STATE_OPEN_CONFIRM)
+                {
+                  f64 time_in_state = now - session->state_entered_time;
+                  if (time_in_state >= 10.0)
+                    {
+                      vlib_log_warn (bgp_main.log_class,
+                                    "BGP session %U stuck in %U state for %.1f seconds, resetting",
+                                    format_ip4_address, &session->remote_addr,
+                                    format_bgp_state, session->state,
+                                    time_in_state);
+                      /* Reset and attempt to re-establish */
+                      bgp_session_disconnect (session);
+                      bgp_session_state_change (session, BGP_STATE_IDLE);
+                    }
+                }
               }
             }
         }

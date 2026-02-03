@@ -37,6 +37,7 @@ bgp_session_alloc (u32 thread_index)
   session->connect_retry_time = BGP_CONNECT_RETRY_TIME_DEFAULT;
   session->connect_retry_timer = 0;
   session->last_connect_attempt = 0;
+  session->state_entered_time = vlib_time_now (vlib_get_main ());
   session->adj_rib_in = 0; /* Initialize adj-RIB-in pool */
 
   return session;
@@ -84,6 +85,7 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
                 format_bgp_state, new_state);
 
   session->state = new_state;
+  session->state_entered_time = vlib_time_now (vlib_get_main ());
 
   /* State-specific actions */
   switch (new_state)
@@ -110,6 +112,11 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
 
     case BGP_STATE_OPEN_SENT:
       bgp_send_open (session);
+      break;
+
+    case BGP_STATE_OPEN_CONFIRM:
+      /* Send keepalive immediately upon entering OPEN_CONFIRM */
+      bgp_send_keepalive (session);
       break;
 
     case BGP_STATE_ESTABLISHED:

@@ -194,6 +194,7 @@ typedef struct
   u32 n_best_routes;
   u32 n_fib_installed;
 } bgp_rib_table_t;
+
 /* BGP Peer Configuration */
 typedef struct
 {
@@ -210,6 +211,15 @@ typedef struct
   u8 redistribute_flags; /* BGP_REDISTRIBUTE_* */
   u8 soft_reconfig_inbound; /* Store received routes for soft reconfiguration */
 } bgp_peer_config_t;
+
+/* BGP Extended Community (for Route Target) - defined early for use in bgp_session_t */
+typedef struct
+{
+  u8 type;         /* Extended community type */
+  u8 subtype;      /* Extended community subtype */
+  u32 as;          /* AS number (2 or 4 bytes) */
+  u32 val;         /* Value */
+} bgp_ext_community_t;
 
 /* BGP Session/Connection */
 typedef struct bgp_session_t_
@@ -245,6 +255,7 @@ typedef struct bgp_session_t_
   f64 connect_retry_timer;
   f64 last_connect_attempt;
   f64 established_time;  /* When session entered ESTABLISHED state */
+  f64 state_entered_time; /* When current state was entered */
   u32 timer_handle;
 
   /* Connection mode */
@@ -259,6 +270,9 @@ typedef struct bgp_session_t_
 
   /* Adj-RIB-In: Received routes before policy (for soft-reconfiguration) */
   bgp_rib_entry_t *adj_rib_in; /* Pool of received routes */
+
+  /* EVPN Route Targets from last received UPDATE */
+  bgp_ext_community_t *received_route_targets;
 
   /* RX/TX buffers */
   u8 *rx_buffer;
@@ -321,15 +335,6 @@ typedef struct
     bgp_evpn_imet_route_t imet;
   };
 } bgp_evpn_route_t;
-
-/* BGP Extended Community (for Route Target) */
-typedef struct
-{
-  u8 type;         /* Extended community type */
-  u8 subtype;      /* Extended community subtype */
-  u32 as;          /* AS number (2 or 4 bytes) */
-  u32 val;         /* Value */
-} bgp_ext_community_t;
 
 /* EVPN Route Map Entry (for route targets) */
 typedef struct
@@ -488,6 +493,7 @@ void bgp_api_send_peer_state_change (u32 peer_index, bgp_state_t state);
 clib_error_t *bgp_l2_mac_enable (void);
 clib_error_t *bgp_l2_mac_disable (void);
 int bgp_l2_install_remote_mac (u32 vni, u8 *mac_addr, ip4_address_t *vtep_addr);
+int bgp_l2_remove_remote_mac (u32 vni, u8 *mac_addr);
 
 /* Application callbacks */
 int bgp_app_rx_callback (session_t *s);

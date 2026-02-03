@@ -18,20 +18,18 @@
 #include <vlibmemory/api.h>
 
 /**
- * @brief Install remote EVPN MAC into L2 FIB
+ * @brief Remove remote EVPN MAC from L2 FIB
  *
- * When we receive an EVPN Type 2 route from a BGP peer, install the MAC
- * into the local L2 FIB. This allows traffic to be forwarded to the remote
- * VTEP (via VXLAN tunnel). Local MACs will automatically take precedence
- * due to L2 FIB dynamic learning behavior.
+ * When we receive an EVPN Type 2 route withdrawal from a BGP peer,
+ * remove the MAC from the local L2 FIB. This ensures that traffic
+ * is no longer forwarded to the withdrawn remote MAC.
  *
  * @param vni VNI from EVPN route
  * @param mac_addr MAC address (6 bytes)
- * @param vtep_addr Remote VTEP address (next hop)
  * @return 0 on success, -1 on error
  */
 int
-bgp_l2_install_remote_mac (u32 vni, u8 *mac_addr, ip4_address_t *vtep_addr)
+bgp_l2_remove_remote_mac (u32 vni, u8 *mac_addr)
 {
   bgp_main_t *bm = &bgp_main;
 
@@ -53,28 +51,147 @@ bgp_l2_install_remote_mac (u32 vni, u8 *mac_addr, ip4_address_t *vtep_addr)
               return -1;
             }
 
-          /* Find VXLAN tunnel to remote VTEP */
-          /* For now, we'll use a dummy sw_if_index - in production, you'd need
-           * to look up or create a VXLAN tunnel to vtep_addr */
-          /* u32 sw_if_index = 0; */ /* TODO: Find/create VXLAN tunnel to vtep_addr */
+          /* Remove MAC entry from L2 FIB
+           * sw_if_index = 0 means remove all entries for this MAC */
+          u32 result = l2fib_del_entry (mac_addr, bd_index, 0);
 
-          /* For basic implementation, just log the intent */
-          /* In production, you would:
-           * 1. Look up or create VXLAN tunnel to vtep_addr with VNI
-           * 2. Call l2fib_add_entry() with the tunnel's sw_if_index
-           * 3. Mark as dynamic (not static) so local learning takes precedence
+          if (result == 0)
+            {
+              vlib_log_info (bgp_main.log_class,
+                            "Removed remote MAC %02x:%02x:%02x:%02x:%02x:%02x "
+                            "for VNI %u (BD %u)",
+                            mac_addr[0], mac_addr[1], mac_addr[2],
+                            mac_addr[3], mac_addr[4], mac_addr[5],
+                            vni, bd_id);
+            }
+          else
+            {
+              vlib_log_debug (bgp_main.log_class,
+                             "MAC %02x:%02x:%02x:%02x:%02x:%02x not found in L2FIB "
+                             "for VNI %u (BD %u)",
+                             mac_addr[0], mac_addr[1], mac_addr[2],
+                             mac_addr[3], mac_addr[4], mac_addr[5],
+                             vni, bd_id);
+            }
+
+          return 0;
+        }
+    }
+
+  vlib_log_debug (bgp_main.log_class,
+                 "No VNI mapping found for VNI %u - skipping MAC removal", vni);
+  return -1;
+}
+
+/**
+ * @brief Install remote EVPN MAC into L2 FIB
+ *
+ * When we receive an EVPN Type 2 route from a BGP peer, install the MAC
+ * into the local L2 FIB. This allows traffic to be forwarded to the remote
+ * VTEP (via VXLAN tunnel). Local MACs will automatically take precedence
+ * due to L2 FIB dynamic learning behavior.
+ *
+ * @param vni VNI from EVPN route
+ * @param mac_addr MAC address (6 bytes)
+ * @param vtep_addr Remote VTEP address (next hop)
+ * @return 0 on success, -1 on error
+ */
+int
+bgp_l2_install_remote_mac (u32 vni, u8 *mac_addr, ip4_address_t *vtep_addr)
+{
+  bgp_main_t *bm = &bgp_main;
+  vnet_main_t *vnm = vnet_get_main ();
+
+  /* Find VNI-to-BD mapping */
+  bgp_vni_bd_map_t *map;
+  vec_foreach (map, bm->vni_bd_maps)
+    {
+      if (map->vni == vni)
+        {
+          u32 bd_id = map->bd_id;
+
+          /* Get bridge domain index */
+          bd_main_t *bdm = &bd_main;
+          u32 bd_index = bd_find_index (bdm, bd_id);
+          if (bd_index == ~0)
+            {
+              vlib_log_warn (bgp_main.log_class,
+                            "Bridge domain %u not found for VNI %u", bd_id, vni);
+              return -1;
+            }
+
+          /* Look up VXLAN tunnel to remote VTEP
+           * In a full implementation, you would:
+           * 1. Search for existing VXLAN tunnel with matching dst IP and VNI
+           * 2. If not found, create a new tunnel
+           * For now, we'll use a best-effort approach and install the MAC
+           * with a flood interface, or look for any VXLAN tunnel in the BD
            */
 
+          u32 sw_if_index = ~0;
+
+          /* Try to find a VXLAN tunnel interface in this bridge domain */
+          l2_bridge_domain_t *bd_config = l2input_bd_config (bd_index);
+          if (bd_config)
+            {
+              /* Search through all interfaces in the bridge domain */
+              l2_flood_member_t *member;
+              vec_foreach (member, bd_config->members)
+                {
+                  u32 member_sw_if_index = member->sw_if_index;
+                  vnet_hw_interface_t *hi = vnet_get_sup_hw_interface (vnm, member_sw_if_index);
+                  /* Check if this is a VXLAN tunnel by comparing device class name */
+                  if (hi && hi->dev_class_index)
+                    {
+                      vnet_device_class_t *dev_class = vnet_get_device_class (vnm, hi->dev_class_index);
+                      if (dev_class && dev_class->name &&
+                          (strstr ((char *)dev_class->name, "VXLAN") ||
+                           strstr ((char *)dev_class->name, "vxlan")))
+                        {
+                          /* Use the first VXLAN tunnel we find */
+                          /* In production, you'd match the tunnel's dst IP and VNI */
+                          sw_if_index = member_sw_if_index;
+                          vlib_log_debug (bgp_main.log_class,
+                                         "Found VXLAN tunnel sw_if_index %u in BD %u",
+                                         sw_if_index, bd_id);
+                          break;
+                        }
+                    }
+                }
+            }
+
+          /* If no VXLAN tunnel found, use BVI or flood interface */
+          if (sw_if_index == ~0)
+            {
+              if (bd_config && bd_config->bvi_sw_if_index != ~0)
+                {
+                  sw_if_index = bd_config->bvi_sw_if_index;
+                  vlib_log_debug (bgp_main.log_class,
+                                 "No VXLAN tunnel found for VTEP %U, using BVI interface %u",
+                                 format_ip4_address, vtep_addr, sw_if_index);
+                }
+              else
+                {
+                  vlib_log_warn (bgp_main.log_class,
+                                "No VXLAN tunnel or BVI found for VNI %u (BD %u) to VTEP %U",
+                                vni, bd_id, format_ip4_address, vtep_addr);
+                  return -1;
+                }
+            }
+
+          /* Install MAC entry into L2 FIB */
+          /* Use L2FIB_ENTRY_RESULT_FLAG_STATIC to mark as remote learned
+           * (not locally learned via dynamic MAC learning) */
+          l2fib_add_entry (mac_addr, bd_index, sw_if_index,
+                          L2FIB_ENTRY_RESULT_FLAG_STATIC);
+
           vlib_log_info (bgp_main.log_class,
-                        "Remote MAC %02x:%02x:%02x:%02x:%02x:%02x learned "
-                        "for VNI %u (BD %u) via VTEP %U",
+                        "Installed remote MAC %02x:%02x:%02x:%02x:%02x:%02x "
+                        "for VNI %u (BD %u) via sw_if_index %u (VTEP %U)",
                         mac_addr[0], mac_addr[1], mac_addr[2],
                         mac_addr[3], mac_addr[4], mac_addr[5],
-                        vni, bd_id, format_ip4_address, vtep_addr);
-
-          /* Install into L2 FIB (when VXLAN tunnel support is added) */
-          /* l2fib_add_entry (mac_addr, bd_index, sw_if_index, 0); */
-          /* Note: flags=0 means dynamic entry, so local learning takes precedence */
+                        vni, bd_id, sw_if_index,
+                        format_ip4_address, vtep_addr);
 
           return 0;
         }

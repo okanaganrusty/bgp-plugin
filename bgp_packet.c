@@ -976,6 +976,51 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
           /* MED handling - store but not used in simple implementation */
           break;
 
+        case BGP_ATTR_EXTENDED_COMMUNITIES:
+          {
+            /* Parse Extended Communities to extract Route Targets */
+            /* Each extended community is 8 bytes */
+            u32 ec_offset = 0;
+            vec_validate (session->received_route_targets, 0);
+            vec_reset_length (session->received_route_targets);
+
+            while (ec_offset + 8 <= attr_value_len)
+              {
+                u8 ec_type = data[offset + ec_offset];
+                u8 ec_subtype = data[offset + ec_offset + 1];
+
+                /* Check for Route Target (Type 0x00 or 0x02, Subtype 0x02) */
+                if ((ec_type == 0x00 || ec_type == 0x02) && ec_subtype == 0x02)
+                  {
+                    bgp_ext_community_t rt;
+                    rt.type = ec_type;
+                    rt.subtype = ec_subtype;
+
+                    /* Parse AS:VNI format (2-byte AS) */
+                    if (ec_type == 0x00)
+                      {
+                        rt.as = clib_net_to_host_u16 (*(u16 *)(data + offset + ec_offset + 2));
+                        rt.val = clib_net_to_host_u32 (*(u32 *)(data + offset + ec_offset + 4));
+                      }
+                    /* Parse IP:VNI format (Type 0x01) or 4-byte AS format (Type 0x02) */
+                    else if (ec_type == 0x02)
+                      {
+                        rt.as = clib_net_to_host_u32 (*(u32 *)(data + offset + ec_offset + 2));
+                        rt.val = clib_net_to_host_u16 (*(u16 *)(data + offset + ec_offset + 6));
+                      }
+
+                    vec_add1 (session->received_route_targets, rt);
+
+                    vlib_log_debug (bgp_main.log_class,
+                                   "Parsed Route Target: AS=%u VNI=%u",
+                                   rt.as, rt.val);
+                  }
+
+                ec_offset += 8;
+              }
+          }
+          break;
+
         case BGP_ATTR_MP_REACH_NLRI:
           {
             /* Parse MP_REACH_NLRI for EVPN routes */
@@ -1061,14 +1106,59 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 
                     u32 vni = label; /* In VXLAN EVPN, MPLS label typically maps to VNI */
 
-                    /* Install remote MAC into L2 FIB */
-                    bgp_l2_install_remote_mac (vni, mac_addr, &vtep_addr);
+                    /* Check if we have a matching Route Target subscription */
+                    u8 rt_match = 0;
+                    bgp_vni_bd_map_t *map;
+                    vec_foreach (map, bm->vni_bd_maps)
+                      {
+                        /* Check if VNI matches */
+                        if (map->vni == vni)
+                          {
+                            /* If no route-map configured, accept all routes for this VNI */
+                            if (!map->route_map || vec_len (map->route_map->rt_list) == 0)
+                              {
+                                rt_match = 1;
+                                break;
+                              }
 
-                    vlib_log_info (bgp_main.log_class, "Received EVPN Type 2 from %U: MAC %02x:%02x:%02x:%02x:%02x:%02x VNI %u VTEP %U",
-                            format_ip4_address, &session->remote_addr,
-                            mac_addr[0], mac_addr[1], mac_addr[2],
-                            mac_addr[3], mac_addr[4], mac_addr[5],
-                            vni, format_ip4_address, &vtep_addr);
+                            /* Check if any received RT matches our route-map */
+                            bgp_ext_community_t *rt;
+                            vec_foreach (rt, session->received_route_targets)
+                              {
+                                bgp_ext_community_t *our_rt;
+                                vec_foreach (our_rt, map->route_map->rt_list)
+                                  {
+                                    if (rt->as == our_rt->as && rt->val == our_rt->val)
+                                      {
+                                        rt_match = 1;
+                                        break;
+                                      }
+                                  }
+                                if (rt_match)
+                                  break;
+                              }
+                            if (rt_match)
+                              break;
+                          }
+                      }
+
+                    if (rt_match)
+                      {
+                        /* Install remote MAC into L2 FIB */
+                        bgp_l2_install_remote_mac (vni, mac_addr, &vtep_addr);
+
+                        vlib_log_info (bgp_main.log_class, "Received EVPN Type 2 from %U: MAC %02x:%02x:%02x:%02x:%02x:%02x VNI %u VTEP %U",
+                                format_ip4_address, &session->remote_addr,
+                                mac_addr[0], mac_addr[1], mac_addr[2],
+                                mac_addr[3], mac_addr[4], mac_addr[5],
+                                vni, format_ip4_address, &vtep_addr);
+                      }
+                    else
+                      {
+                        vlib_log_debug (bgp_main.log_class,
+                                       "Received EVPN Type 2 from %U but no matching RT subscription for VNI %u",
+                                       format_ip4_address, &session->remote_addr, vni);
+                      }
                   }
                 else if (route_type == BGP_EVPN_INCLUSIVE_MULTICAST)
                   {
@@ -1078,6 +1168,148 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
                   }
 
                 /* Move to next route in NLRI */
+                mp_offset = route_start + route_len;
+              }
+          }
+          break;
+
+        case BGP_ATTR_MP_UNREACH_NLRI:
+          {
+            /* Parse MP_UNREACH_NLRI for EVPN route withdrawals */
+            u32 mp_offset = 0;
+
+            /* AFI (2 bytes) */
+            u16 afi = clib_net_to_host_u16 (*(u16 *)(data + offset + mp_offset));
+            mp_offset += 2;
+
+            /* SAFI (1 byte) */
+            u8 safi = data[offset + mp_offset++];
+
+            /* Check if this is L2VPN EVPN */
+            if (afi != BGP_AFI_L2VPN || safi != BGP_SAFI_EVPN)
+              {
+                vlib_log_info (bgp_main.log_class, "Skipping MP_UNREACH_NLRI for AFI=%u SAFI=%u", afi, safi);
+                break;
+              }
+
+            /* Parse Withdrawn Routes NLRI */
+            while (mp_offset < attr_value_len)
+              {
+                /* Route Type */
+                u8 route_type = data[offset + mp_offset++];
+
+                /* Length */
+                u8 route_len = data[offset + mp_offset++];
+
+                u32 route_start = mp_offset;
+
+                if (route_type == BGP_EVPN_MAC_IP_ADVERTISEMENT)
+                  {
+                    /* Parse Type 2 MAC/IP Advertisement Withdrawal */
+                    /* RD (8 bytes) */
+                    mp_offset += 8; /* Skip RD */
+
+                    /* ESI (10 bytes) - skip */
+                    mp_offset += 10;
+
+                    /* Ethernet Tag (4 bytes) - skip */
+                    mp_offset += 4;
+
+                    /* MAC Address Length (1 byte) - skip, always 48 bits */
+                    mp_offset++;
+
+                    /* MAC Address */
+                    u8 mac_addr[6];
+                    clib_memcpy (mac_addr, data + offset + mp_offset, 6);
+                    mp_offset += 6;
+
+                    /* IP Address Length (1 byte) */
+                    u8 ip_len = data[offset + mp_offset++];
+
+                    /* IP Address (if present) */
+                    if (ip_len > 0)
+                      {
+                        u32 ip_bytes = (ip_len + 7) / 8;
+                        mp_offset += ip_bytes;
+                      }
+
+                    /* MPLS Label (3 bytes) - contains VNI */
+                    u32 label = 0;
+                    if (mp_offset + 3 <= offset + route_start + route_len)
+                      {
+                        label = (data[offset + mp_offset] << 16) |
+                                (data[offset + mp_offset + 1] << 8) |
+                                (data[offset + mp_offset + 2]);
+                        label = label >> 4; /* Remove bottom-of-stack bit */
+                        mp_offset += 3;
+                      }
+
+                    u32 vni = label; /* In VXLAN EVPN, MPLS label typically maps to VNI */
+
+                    /* Check if we have a matching Route Target subscription */
+                    u8 rt_match = 0;
+                    bgp_vni_bd_map_t *map;
+                    vec_foreach (map, bm->vni_bd_maps)
+                      {
+                        /* Check if VNI matches */
+                        if (map->vni == vni)
+                          {
+                            /* If no route-map configured, accept all routes for this VNI */
+                            if (!map->route_map || vec_len (map->route_map->rt_list) == 0)
+                              {
+                                rt_match = 1;
+                                break;
+                              }
+
+                            /* Check if any received RT matches our route-map */
+                            bgp_ext_community_t *rt;
+                            vec_foreach (rt, session->received_route_targets)
+                              {
+                                bgp_ext_community_t *our_rt;
+                                vec_foreach (our_rt, map->route_map->rt_list)
+                                  {
+                                    if (rt->as == our_rt->as && rt->val == our_rt->val)
+                                      {
+                                        rt_match = 1;
+                                        break;
+                                      }
+                                  }
+                                if (rt_match)
+                                  break;
+                              }
+                            if (rt_match)
+                              break;
+                          }
+                      }
+
+                    if (rt_match)
+                      {
+                        /* Remove remote MAC from L2 FIB */
+                        bgp_l2_remove_remote_mac (vni, mac_addr);
+
+                        vlib_log_info (bgp_main.log_class,
+                                      "Received EVPN Type 2 withdrawal from %U: "
+                                      "MAC %02x:%02x:%02x:%02x:%02x:%02x VNI %u",
+                                      format_ip4_address, &session->remote_addr,
+                                      mac_addr[0], mac_addr[1], mac_addr[2],
+                                      mac_addr[3], mac_addr[4], mac_addr[5],
+                                      vni);
+                      }
+                    else
+                      {
+                        vlib_log_debug (bgp_main.log_class,
+                                       "Received EVPN Type 2 withdrawal from %U but no matching RT subscription for VNI %u",
+                                       format_ip4_address, &session->remote_addr, vni);
+                      }
+                  }
+                else if (route_type == BGP_EVPN_INCLUSIVE_MULTICAST)
+                  {
+                    /* Type 3 withdrawal - log for now */
+                    vlib_log_info (bgp_main.log_class, "Received EVPN Type 3 (IMET) withdrawal from %U",
+                            format_ip4_address, &session->remote_addr);
+                  }
+
+                /* Move to next route in withdrawn NLRI */
                 mp_offset = route_start + route_len;
               }
           }
