@@ -268,6 +268,9 @@ typedef struct bgp_session_t_
   u32 restart_count;        /* Number of times restarted due to hold timer */
   f64 next_restart_attempt; /* Time for next restart attempt */
 
+  /* Route announcement tracking */
+  u8 initial_routes_announced; /* Flag: 0 = need to announce, 1 = already announced */
+
   /* Capabilities */
   u8 mp_reach_ipv4_unicast;
   u8 mp_reach_ipv6_unicast;

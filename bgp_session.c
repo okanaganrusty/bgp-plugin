@@ -132,67 +132,12 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
       session->restart_count = 0;
       session->next_restart_attempt = 0;
 
-      {
-        bgp_main_t *bm = &bgp_main;
-        bgp_prefix_t *prefix;
-        bgp_peer_config_t *peer;
-        u32 routes_announced = 0;
+      /* Mark that we need to announce routes on next BGP process iteration
+       * Don't do it immediately to avoid FSM violations */
+      session->initial_routes_announced = 0;
 
-        vlib_log_info (bgp_main.log_class, "SESSION ESTABLISHED to %U",
-                format_ip4_address, &session->remote_addr);
-
-        /* First, redistribute connected routes if configured for this peer
-         * This will add routes to the prefix_pool if they don't exist */
-        vec_foreach (peer, bm->peers)
-          {
-            if (peer->remote_addr.as_u32 == session->remote_addr.as_u32)
-              {
-                if (peer->redistribute_flags & BGP_REDISTRIBUTE_CONNECTED)
-                  {
-                    vlib_log_info (bgp_main.log_class, "Peer has redistribute connected enabled, populating prefix pool...");
-                  }
-                bgp_redistribute_connected (vlib_get_main (), session, peer);
-                break;
-              }
-          }
-
-        /* Now send all prefixes (both configured and redistributed) */
-        vlib_log_info (bgp_main.log_class, "Announcing %u prefix(es) to peer %U",
-                vec_len (bm->prefix_pool),
-                format_ip4_address, &session->remote_addr);
-
-        vec_foreach (prefix, bm->prefix_pool)
-          {
-            vlib_log_info (bgp_main.log_class, "  Announcing: %U/%u (next_hop: %U, origin: %s)",
-                    format_ip4_address, &prefix->prefix,
-                    prefix->prefix_len,
-                    format_ip4_address, &prefix->next_hop,
-                    (prefix->origin == 0) ? "IGP" :
-                    (prefix->origin == 1) ? "EGP" : "Incomplete");
-            bgp_send_update_announce (session, prefix);
-            routes_announced++;
-          }
-
-        vlib_log_info (bgp_main.log_class, "Announced %u route(s) to peer %U",
-                routes_announced,
-                format_ip4_address, &session->remote_addr);
-
-        /* Announce EVPN routes */
-        bgp_evpn_route_t *evpn_route;
-        u32 evpn_routes_announced = 0;
-        vec_foreach (evpn_route, bm->evpn_route_pool)
-          {
-            bgp_send_evpn_update_announce (session, evpn_route);
-            evpn_routes_announced++;
-          }
-
-        if (evpn_routes_announced > 0)
-          {
-            vlib_log_info (bgp_main.log_class, "Announced %u EVPN route(s) to peer %U",
-                    evpn_routes_announced,
-                    format_ip4_address, &session->remote_addr);
-          }
-      }
+      vlib_log_info (bgp_main.log_class, "SESSION ESTABLISHED to %U",
+              format_ip4_address, &session->remote_addr);
       break;
 
     default:

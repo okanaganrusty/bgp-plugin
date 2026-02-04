@@ -46,6 +46,70 @@ bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
               /* Check keepalive timer for established sessions */
               if (session->state == BGP_STATE_ESTABLISHED)
                 {
+                  /* Announce routes on first iteration after session established */
+                  if (!session->initial_routes_announced)
+                    {
+                      bgp_prefix_t *prefix;
+                      bgp_peer_config_t *peer;
+                      u32 routes_announced = 0;
+
+                      vlib_log_info (bgp_main.log_class, "Announcing initial routes to peer %U",
+                              format_ip4_address, &session->remote_addr);
+
+                      /* First, redistribute connected routes if configured for this peer */
+                      vec_foreach (peer, bm->peers)
+                        {
+                          if (peer->remote_addr.as_u32 == session->remote_addr.as_u32)
+                            {
+                              if (peer->redistribute_flags & BGP_REDISTRIBUTE_CONNECTED)
+                                {
+                                  vlib_log_info (bgp_main.log_class, "Peer has redistribute connected enabled, populating prefix pool...");
+                                }
+                              bgp_redistribute_connected (vm, session, peer);
+                              break;
+                            }
+                        }
+
+                      /* Now send all prefixes (both configured and redistributed) */
+                      vlib_log_info (bgp_main.log_class, "Announcing %u prefix(es) to peer %U",
+                              vec_len (bm->prefix_pool),
+                              format_ip4_address, &session->remote_addr);
+
+                      vec_foreach (prefix, bm->prefix_pool)
+                        {
+                          vlib_log_info (bgp_main.log_class, "  Announcing: %U/%u (next_hop: %U, origin: %s)",
+                                  format_ip4_address, &prefix->prefix,
+                                  prefix->prefix_len,
+                                  format_ip4_address, &prefix->next_hop,
+                                  (prefix->origin == 0) ? "IGP" :
+                                  (prefix->origin == 1) ? "EGP" : "Incomplete");
+                          bgp_send_update_announce (session, prefix);
+                          routes_announced++;
+                        }
+
+                      vlib_log_info (bgp_main.log_class, "Announced %u route(s) to peer %U",
+                              routes_announced,
+                              format_ip4_address, &session->remote_addr);
+
+                      /* Announce EVPN routes */
+                      bgp_evpn_route_t *evpn_route;
+                      u32 evpn_routes_announced = 0;
+                      vec_foreach (evpn_route, bm->evpn_route_pool)
+                        {
+                          bgp_send_evpn_update_announce (session, evpn_route);
+                          evpn_routes_announced++;
+                        }
+
+                      if (evpn_routes_announced > 0)
+                        {
+                          vlib_log_info (bgp_main.log_class, "Announced %u EVPN route(s) to peer %U",
+                                  evpn_routes_announced,
+                                  format_ip4_address, &session->remote_addr);
+                        }
+
+                      session->initial_routes_announced = 1;
+                    }
+
                   f64 elapsed = now - session->last_keepalive_sent;
 
                   /* Send keepalive if needed */
@@ -119,6 +183,9 @@ bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
                       /* Reset and attempt to re-establish */
                       bgp_session_disconnect (session);
                       bgp_session_state_change (session, BGP_STATE_IDLE);
+
+                      /* Set retry timer to reconnect */
+                      session->connect_retry_timer = now + session->connect_retry_time;
                     }
                 }
               }
