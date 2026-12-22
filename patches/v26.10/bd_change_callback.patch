@@ -1,0 +1,83 @@
+From: Russell McConnachie
+Date: Fri, 18 Dec 2026 12:00:00 -0700
+Subject: [PATCH] l2: tell plugins when a bridge domain is created or deleted
+
+VPP refuses to delete a bridge domain that has members. The BGP EVPN plugin
+adds the tunnels to remote VTEPs to the bridge domain of a VNI, so whoever
+created the bridge domain could not delete it any more without first removing
+the VNI from BGP, and BGP found out about a new one only by polling.
+
+bd_register_change_callback() registers a function that is called when a
+bridge domain is created, and when it is about to be deleted, before the
+check for members. The plugin takes its tunnels out if no other member is
+left. It finds the function at run time, so it also works without this patch
+(it then polls, and the deletion is refused).
+---
+ src/vnet/l2/l2_bd.c | 20 ++++++++++++++++++++
+ src/vnet/l2/l2_bd.h |  8 ++++++++
+ 2 files changed, 28 insertions(+)
+
+diff --git a/src/vnet/l2/l2_bd.c b/src/vnet/l2/l2_bd.c
+index 984ea0ae4..01b957a90 100644
+--- a/src/vnet/l2/l2_bd.c
++++ b/src/vnet/l2/l2_bd.c
+@@ -32,6 +32,23 @@
+ 
+ bd_main_t bd_main;
+ 
++static bd_change_callback_t *bd_change_callbacks;
++
++void
++bd_register_change_callback (bd_change_callback_t fn)
++{
++  vec_add1 (bd_change_callbacks, fn);
++}
++
++static void
++bd_change_notify (u32 bd_id, u32 bd_index, u8 is_add)
++{
++  bd_change_callback_t *fn;
++
++  vec_foreach (fn, bd_change_callbacks)
++    (*fn) (bd_id, bd_index, is_add);
++}
++
+ /**
+   Init bridge domain if not done already.
+   For feature bitmap, set all bits except ARP termination
+@@ -81,6 +98,8 @@ bd_add_bd_index (bd_main_t * bdm, u32 bd_id)
+     l2learn_main.bd_default_learn_limit;
+   l2input_main.bd_configs[rv].learn_count = 0;
+ 
++  bd_change_notify (bd_id, rv, 1);
++
+   return rv;
+ }
+ 
+@@ -1395,6 +1414,7 @@ bd_add_del (l2_bridge_domain_add_del_args_t * a)
+ 	return VNET_API_ERROR_NO_SUCH_ENTRY;
+       if (bd_index == 0)
+ 	return VNET_API_ERROR_BD_NOT_MODIFIABLE;
++      bd_change_notify (a->bd_id, bd_index, 0);
+       if (vec_len (l2input_main.bd_configs[bd_index].members))
+ 	return VNET_API_ERROR_BD_IN_USE;
+       rv = bd_delete (bdm, bd_index);
+diff --git a/src/vnet/l2/l2_bd.h b/src/vnet/l2/l2_bd.h
+index fb6d15d6f..6e6a1d17d 100644
+--- a/src/vnet/l2/l2_bd.h
++++ b/src/vnet/l2/l2_bd.h
+@@ -125,6 +125,14 @@ typedef struct
+   u8 is_add;
+ } l2_bridge_domain_add_del_args_t;
+ 
++/* Called when a bridge domain is created (is_add, possibly before its flags
++ * are set), and when it is about to be deleted: before the check that it has
++ * no members, so that the owner of tunnels in it can take them out. Main
++ * thread. */
++typedef void (*bd_change_callback_t) (u32 bd_id, u32 bd_index, u8 is_add);
++
++__clib_export void bd_register_change_callback (bd_change_callback_t fn);
++
+ /* Return 1 if bridge domain has been initialized */
+ always_inline u32
+ bd_is_valid (l2_bridge_domain_t * bd_config)

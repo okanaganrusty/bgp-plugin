@@ -1,0 +1,18 @@
+name: bgp_evpn
+description: BGP speaker with L2VPN EVPN over VXLAN and MPLS; programs tunnels, L2FIB and EVPN routes from received routes
+maintainer: Russell McConnachie
+features:
+  - BGP-4 sessions (active / passive, iBGP / eBGP, update-source), IPv4 unicast and L2VPN EVPN
+  - EVPN route types 1-5, ADD-PATH receive / send, Route Refresh and Enhanced Route Refresh
+  - VXLAN tunnels, flood lists and L2FIB entries programmed from received EVPN routes
+  - EVPN over MPLS per VNI (RFC 7432), next to VXLAN
+  - ESI multihoming (aliasing, mass withdraw, single-active, DF election), Type 5 symmetric IRB
+  - Route-target import policy, per-bridge-domain and memory limits with drop metrics
+  - Filters fail closed, eBGP requires a policy (RFC 8212); bridge domains can be created and deleted while BGP runs
+  - Startup configuration, CLI and binary API; without vxlan, VXLAN VNIs are control plane only
+state: experimental
+properties:
+  - API
+  - CLI
+  - STATS
+  - MULTITHREAD

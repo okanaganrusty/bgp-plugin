@@ -1,0 +1,51 @@
+From 9d7f18db9b12799ea10ffb75a43e8358f0bf01ad Mon Sep 17 00:00:00 2001
+Date: Fri, 4 Dec 2026 15:35:13 -0700
+Subject: [PATCH] l2: fix ager aging out active MACs when the scan crosses a
+ minute
+
+l2fib_scan computes each entry's age against the minute captured when
+the scan started, (u8) (start_time / 60). The scan suspends for 100us
+after every 20us of work, so it spans several milliseconds. If the
+minute rolls over while it is running, l2-learn on the workers stamps
+every MAC that sees a packet with the new minute before the scan
+reaches it. The age then comes out as -1, is wrapped to 255 and the
+entry is aged out although it is actively passing traffic. It is
+re-learned on its next packet, so every busy MAC on the node gets a
+delete and add event pair, and the L2 learn misses counter goes up by
+the number of busy MACs.
+
+Compare each entry against the current minute instead. The entry was
+stamped before the scan reads it, and the worker clocks are aligned to
+the main thread, so its timestamp can no longer be ahead of the minute
+it is compared with. The extra vlib_time_now() is a cycle counter read
+on the main thread; the loop already calls it once per bucket.
+
+Reproduced by forcing an age scan a few milliseconds before VPP's
+minute rolls over (set bridge-domain mac-age <bd> <current value>)
+with two VMs pinging each other in the bridge domain: both MACs are
+aged out and re-learned, while the same trigger mid-minute does not.
+
+Type: fix
+---
+ src/vnet/l2/l2_fib.c | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/src/vnet/l2/l2_fib.c b/src/vnet/l2/l2_fib.c
+index d29477ee7..0c6e3ba7e 100644
+--- a/src/vnet/l2/l2_fib.c
++++ b/src/vnet/l2/l2_fib.c
+@@ -1237,7 +1237,13 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
+ 	      if (bd_config->mac_age == 0)
+ 		continue;	/* skip aging */
+ 
+-	      i16 delta = (u8) (start_time / 60) - result.fields.timestamp;
++	      /* Compare against the current minute, not start_time: the
++	       * scan can run across a minute boundary, and l2-learn may
++	       * already have stamped this entry with the new minute.
++	       * Against start_time that entry would look 255 minutes old
++	       * and be aged out while it is still active. */
++	      u8 now_min = (u8) (vlib_time_now (vm) / 60);
++	      i16 delta = now_min - result.fields.timestamp;
+ 	      delta += delta < 0 ? 256 : 0;
+ 
+ 	      if (delta < bd_config->mac_age)

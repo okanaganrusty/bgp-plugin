@@ -1,0 +1,94 @@
+From 7bae6742560e48004df03af2360330835603c3f6 Mon Sep 17 00:00:00 2001
+From: Russell McConnachie
+Date: Fri, 18 Dec 2026 18:25:46 -0700
+Subject: [PATCH] mpls, l2, fib: export the L2 MPLS tunnel API for out-of-tree
+ plugins
+
+The BGP EVPN plugin carries EVPN over MPLS (RFC 7432) on L2 MPLS tunnels
+and manages their place in the bridge domain flood list. Export what it
+calls: vnet_mpls_tunnel_create, vnet_mpls_tunnel_path_add,
+vnet_mpls_tunnel_get_index, vnet_mpls_tunnel_del, mpls_tunnel_get,
+fib_path_ext_list_flush, bd_add_member and bd_remove_member.
+
+Needed from "vnet: use hidden visibility with explicit exports"
+(9c6b61f4b, VPP 27.02) on: without it the bgp plugin fails VPP's
+check-vnet-exports build step and would not load. VPP 26.10 does not need
+it: libvnet exports every symbol there.
+---
+ src/vnet/fib/fib_path_ext.h |  2 +-
+ src/vnet/l2/l2_bd.h         |  4 ++--
+ src/vnet/mpls/mpls_tunnel.h | 10 +++++-----
+ 3 files changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/src/vnet/fib/fib_path_ext.h b/src/vnet/fib/fib_path_ext.h
+index 150f1575f..63b873767 100644
+--- a/src/vnet/fib/fib_path_ext.h
++++ b/src/vnet/fib/fib_path_ext.h
+@@ -160,7 +160,7 @@ extern void fib_path_ext_list_resolve(fib_path_ext_list_t *list,
+                                       fib_node_index_t path_list_index);
+ 
+ extern int fib_path_ext_list_length(const fib_path_ext_list_t *list);
+-extern void fib_path_ext_list_flush(fib_path_ext_list_t *list);
++__clib_export extern void fib_path_ext_list_flush(fib_path_ext_list_t *list);
+ 
+ #endif
+ 
+diff --git a/src/vnet/l2/l2_bd.h b/src/vnet/l2/l2_bd.h
+index 05a9d7b81..6771b2e12 100644
+--- a/src/vnet/l2/l2_bd.h
++++ b/src/vnet/l2/l2_bd.h
+@@ -135,10 +135,10 @@ bd_is_valid (l2_bridge_domain_t * bd_config)
+ /* Init bridge domain if not done already */
+ void bd_validate (l2_bridge_domain_t * bd_config);
+ 
+-void
++__clib_export void
+ bd_add_member (l2_bridge_domain_t * bd_config, l2_flood_member_t * member);
+ 
+-u32 bd_remove_member (l2_bridge_domain_t * bd_config, u32 sw_if_index);
++__clib_export u32 bd_remove_member (l2_bridge_domain_t * bd_config, u32 sw_if_index);
+ 
+ typedef enum bd_flags_t_
+ {
+diff --git a/src/vnet/mpls/mpls_tunnel.h b/src/vnet/mpls/mpls_tunnel.h
+index f43f42fa6..59f6d2cd6 100644
+--- a/src/vnet/mpls/mpls_tunnel.h
++++ b/src/vnet/mpls/mpls_tunnel.h
+@@ -95,14 +95,14 @@ typedef struct mpls_tunnel_t_
+  * @brief Create a new MPLS tunnel
+  * @return the SW Interface index of the newly created tuneel
+  */
+-extern u32 vnet_mpls_tunnel_create (u8 l2_only,
++__clib_export extern u32 vnet_mpls_tunnel_create (u8 l2_only,
+                                     u8 is_multicast,
+                                     u8 *description);
+ 
+ /**
+  * @brief Add a path to an MPLS tunnel
+  */
+-extern void vnet_mpls_tunnel_path_add (u32 sw_if_index,
++__clib_export extern void vnet_mpls_tunnel_path_add (u32 sw_if_index,
+                                        fib_route_path_t *rpath);
+ 
+ /**
+@@ -115,14 +115,14 @@ extern int vnet_mpls_tunnel_path_remove (u32 sw_if_index,
+ /**
+  * @brief return the tunnel index from the sw_if_index
+  */
+-extern int vnet_mpls_tunnel_get_index (u32 sw_if_index);
++__clib_export extern int vnet_mpls_tunnel_get_index (u32 sw_if_index);
+ 
+ /**
+  * @brief Delete an MPLS tunnel
+  */
+-extern void vnet_mpls_tunnel_del (u32 sw_if_index);
++__clib_export extern void vnet_mpls_tunnel_del (u32 sw_if_index);
+ 
+-extern const mpls_tunnel_t *mpls_tunnel_get(u32 index);
++__clib_export extern const mpls_tunnel_t *mpls_tunnel_get(u32 index);
+ 
+ /**
+  * @brief Callback function invoked while walking MPLS tunnels
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,64 @@
+From 5a558465470fb8cdbab07fe76d00de8af1a5a6ee Mon Sep 17 00:00:00 2001
+From: Russell McConnachie
+Date: Fri, 18 Dec 2026 18:28:05 -0700
+Subject: [PATCH] fib: export the FIB queries for out-of-tree plugins
+
+The BGP plugin tracks whether the next hop of a path resolves, and
+redistributes static routes: it reads the best source, the paths and the
+resolved state of FIB entries, and looks up the covering route. Export
+fib_entry_get_best_source, fib_entry_encode, fib_entry_is_resolved and
+fib_table_get_less_specific.
+
+Needed from "vnet: use hidden visibility with explicit exports"
+(9c6b61f4b, VPP 27.02) on: without it the bgp plugin fails VPP's
+check-vnet-exports build step and would not load. VPP 26.10 does not need
+it: libvnet exports every symbol there.
+---
+ src/vnet/fib/fib_entry.h | 6 +++---
+ src/vnet/fib/fib_table.h | 2 +-
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/src/vnet/fib/fib_entry.h b/src/vnet/fib/fib_entry.h
+index 21bcf7c1a..0afc7eb41 100644
+--- a/src/vnet/fib/fib_entry.h
++++ b/src/vnet/fib/fib_entry.h
+@@ -444,7 +444,7 @@ extern u32 fib_entry_get_resolving_interface_for_source(
+     fib_node_index_t fib_entry_index,
+     fib_source_t source);
+ 
+-extern fib_route_path_t* fib_entry_encode(fib_node_index_t fib_entry_index);
++__clib_export extern fib_route_path_t* fib_entry_encode(fib_node_index_t fib_entry_index);
+ __clib_export extern const fib_prefix_t* fib_entry_get_prefix(fib_node_index_t fib_entry_index);
+ __clib_export extern u32 fib_entry_get_fib_index(fib_node_index_t fib_entry_index);
+ __clib_export extern void fib_entry_set_source_data(fib_node_index_t fib_entry_index,
+@@ -457,12 +457,12 @@ __clib_export extern fib_entry_flag_t fib_entry_get_flags(fib_node_index_t fib_e
+ extern fib_entry_flag_t fib_entry_get_flags_for_source(
+     fib_node_index_t fib_entry_index,
+     fib_source_t source);
+-extern fib_source_t fib_entry_get_best_source(fib_node_index_t fib_entry_index);
++__clib_export extern fib_source_t fib_entry_get_best_source(fib_node_index_t fib_entry_index);
+ __clib_export extern int fib_entry_is_sourced(fib_node_index_t fib_entry_index,
+                                 fib_source_t source);
+ 
+ extern fib_node_index_t fib_entry_get_path_list(fib_node_index_t fib_entry_index);
+-extern int fib_entry_is_resolved(fib_node_index_t fib_entry_index);
++__clib_export extern int fib_entry_is_resolved(fib_node_index_t fib_entry_index);
+ extern int fib_entry_is_host(fib_node_index_t fib_entry_index);
+ extern int fib_entry_is_marked(fib_node_index_t fib_entry_index, fib_source_t source);
+ extern void fib_entry_mark(fib_node_index_t fib_entry_index, fib_source_t source);
+diff --git a/src/vnet/fib/fib_table.h b/src/vnet/fib/fib_table.h
+index ba3c23cb7..a99be75be 100644
+--- a/src/vnet/fib/fib_table.h
++++ b/src/vnet/fib/fib_table.h
+@@ -173,7 +173,7 @@ __clib_export extern fib_node_index_t fib_table_lookup_exact_match(u32 fib_index
+  * @return
+  *  The index of the less specific fib_entry_t.
+  */
+-extern fib_node_index_t fib_table_get_less_specific(u32 fib_index,
++__clib_export extern fib_node_index_t fib_table_get_less_specific(u32 fib_index,
+ 						    const fib_prefix_t *prefix);
+ 
+ /**
+-- 
+2.54.0 (Apple Git-157)
+

@@ -1,0 +1,44 @@
+Test builds only (applied by build.sh, not part of the release patch set).
+vppinfra: stack frames from glibc backtrace() when VPP is built without
+libunwind, so that "memory-trace" records allocations (test_bgp_memcheck).
+The test image has no libunwind (no apt), and without frames every traced
+allocation is dropped.
+
+diff --git a/src/vppinfra/stack.c b/src/vppinfra/stack.c
+index dc231a3..ea8aca2 100644
+--- a/src/vppinfra/stack.c
++++ b/src/vppinfra/stack.c
+@@ -17,6 +17,11 @@
+ static __thread unw_cursor_t cursor;
+ static __thread unw_context_t context;
+ 
++#else /* HAVE_LIBUNWIND */
++
++/* Test builds without libunwind: frames from glibc (libgcc unwinder) */
++#include <execinfo.h>
++
+ #endif /* HAVE_LIBUNWIND */
+ 
+ __clib_export int
+@@ -38,7 +43,20 @@ clib_stack_frame_get_raw (void **sf, int n, int skip)
+   clib_memcpy_fast (&sf[0], &sf__[skip], n * sizeof (sf[0]));
+   return n;
+ #else  /* HAVE_LIBUNWIND */
+-  return 0;
++  void *sf__[20];
++  int n__;
++
++  /* Also skip current frame. */
++  skip++;
++  n__ = backtrace (sf__, clib_min (ARRAY_LEN (sf__), n + skip));
++
++  if (n__ <= skip)
++    return 0;
++  else if (n__ - skip < n)
++    n = n__ - skip;
++
++  clib_memcpy_fast (&sf[0], &sf__[skip], n * sizeof (sf[0]));
++  return n;
+ #endif /* HAVE_LIBUNWIND */
+ }
+ 

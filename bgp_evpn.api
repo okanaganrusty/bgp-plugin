@@ -1,0 +1,2605 @@
+/* Hey Emacs use -*- mode: C -*- */
+
+/*
+ * BGP plugin binary API.
+ *
+ * Every configuration message calls the same operation as the matching CLI
+ * command (bgp_ctl_* in the plugin), so a control plane provisioning through
+ * this API gets exactly the CLI's behaviour. Errors: retval is
+ * VNET_API_ERROR_NO_SUCH_ENTRY (peer, route-map, ... not found),
+ * VNET_API_ERROR_VALUE_EXIST (already exists) or VNET_API_ERROR_INVALID_VALUE
+ * (anything else); the reason is in the bgp log and in bgp_get_last_error.
+ *
+ * Versions:
+ *   0.1.0  enable/disable, local-as, router-id, peer add/del/dump, IPv4 and
+ *          EVPN Type 2/3 announce, peer state events (not implemented then)
+ *   1.0.0  full provisioning: peer options, EVPN VNI/L3VNI maps, route-maps,
+ *          import policy, auto-RT, limits, Ethernet Segments, EVPN routes,
+ *          dumps with counters, drop and state-change events. The 0.1.0
+ *          messages are kept and now behave like their CLI commands.
+ * Every request is autoendian: handlers get it in host byte order, and replies,
+ * details and events are converted to network order when sent. Clients see
+ * the usual network byte order on the wire.
+ *
+ *   1.1.0  iBGP / eBGP peer settings, session source (update-source) and
+ *          address families: bgp_peer_set_options and
+ *          bgp_peer_options_dump; bgp_get_features (EVPN dataplane present
+ *          or speaker only). Earlier messages are unchanged.
+ *   1.2.0  routing tables of IPv4 unicast routes: bgp_ipv4_table_add_del,
+ *          bgp_ipv4_table_dump, bgp_ipv4_prefix_add_del (with a table).
+ *   1.3.0  every setting of the CLI. Peers: redistribution, ADD-PATH and
+ *          route limits for IPv4, BFD, graceful restart, TTL security,
+ *          filters, IPv6 unicast, extended next hop, route reflection,
+ *          remove-private-AS, local-AS, MRAI, shutdown message. Global:
+ *          prefix / community / AS-path lists, route-policies, aggregates,
+ *          damping, multipath, IPv6 networks, RPKI, BMP, cluster-id,
+ *          confederation, memory size. Dumps for all of it. Earlier messages
+ *          are unchanged, except that bgp_evpn_set_limits no longer clears
+ *          the IPv4 route limit.
+ *   1.4.0  bgp_evpn_route_dump: the paths of MAC, MAC/IP and multicast
+ *          routes, with filters.
+ *   1.5.0  EVPN over MPLS, and counts per address family.
+ *   1.6.0  bgp_set_ebgp_requires_policy, bgp_get_ebgp_requires_policy. A
+ *          filter that names a list or route-policy that does not exist now
+ *          denies every route, and an eBGP peer without a filter exchanges no
+ *          IPv4 unicast routes (RFC 8212) unless this is turned off.
+ *   1.7.0  TCP-MD5 and TCP-AO: bgp_peer_tcp_key_add_del,
+ *          bgp_peer_tcp_key_dump.
+ *   2.0.0  IPv6 peers: every peer address (remote_addr, local_addr,
+ *          source_addr, peer) is a vl_api_address_t, IPv4 or IPv6; the
+ *          messages that have one changed. Only bgp_peer_add and
+ *          bgp_peer_dump (0.1.0) stay IPv4: the dump leaves IPv6 peers out;
+ *          use bgp_peer_add_v2 and bgp_peer_v2_dump.
+ *          IPv6 unicast filters: bgp_peer_set_filter has an address family,
+ *          prefix lists and the next hop of a route-policy take both
+ *          families, and bgp_peer_config_details has the IPv6 filters.
+ *          bgp_evpn_route_dump: every route type, filters for prefix, RD and
+ *          route target; our routes have their route targets.
+ *          bgp_get_features: tcp_auth.
+ *   2.1.0  everything the show commands have: bgp_route_dump (IPv4 and IPv6
+ *          paths, and what a peer has from us or sent), the programmed
+ *          tunnels, MACs and prefixes of a VNI or bridge domain,
+ *          bgp_peer_stats_dump, bgp_dampening_dump, bgp_rpki_vrp_dump,
+ *          bgp_rpki_validate, bgp_get_memory, bgp_set_memory_trace.
+ *          bgp_evpn_route_dump changed: search by bridge domain, and for
+ *          received or our own routes only.
+ *   2.2.0  routes imported and exported: new fields at the end of
+ *          bgp_family_details (imported, exported; by EVPN route type
+ *          exported), bgp_peer_stats_details (evpn_advertised),
+ *          bgp_evpn_vni_details and bgp_ipv4_table_details (imported,
+ *          exported).
+ *   2.3.0  installed_for in the route, tunnel, MAC and prefix dumps.
+ *          update-source is an interface or an address, and our next hop:
+ *          update_source_addr in bgp_peer_set_options and
+ *          bgp_peer_options_details, next_hop_self_ip4 and _ip6 in the
+ *          latter.
+ *   2.4.0  reason in bgp_route_details, bgp_evpn_route_details and
+ *          bgp_evpn_rib_details: why the
+ *          path is, or is not, the best path, as "show bgp rib ... detail"
+ *          and "show bgp l2vpn evpn paths" say.
+ *   2.5.0  duplicate MAC detection (RFC 7432 15.1):
+ *          bgp_evpn_set_dup_mac_detection, bgp_evpn_get_dup_mac_detection,
+ *          bgp_evpn_dup_mac_dump, bgp_evpn_dup_mac_clear.
+ *   2.6.0  IPv6 unicast ECMP: bgp_ipv6_set_max_paths, bgp_ipv6_get_config.
+ *          RPKI for IPv6: bgp_rpki_roa6_add_del, bgp_rpki_roa6_dump,
+ *          bgp_rpki_vrp6_dump, bgp_rpki_validate6. The IPv4 dumps leave
+ *          IPv6 entries out.
+ *          ARP/ND suppression: bgp_evpn_vni_set_arp_suppress, and
+ *          arp_suppress at the end of bgp_evpn_vni_details.
+ *          ADD-PATH for IPv6 unicast: afi_safi 2 in
+ *          bgp_peer_set_add_path_v2; add_path_ipv6 at the end of
+ *          bgp_peer_config_details, add_path_ipv6_rx/tx at the end of
+ *          bgp_peer_details.
+ *          Peer groups and dynamic neighbors: bgp_peer_group_add_del,
+ *          bgp_peer_group_setting, bgp_peer_group_member_add_del,
+ *          bgp_peer_group_dump, bgp_listen_range_add_del,
+ *          bgp_listen_range_dump; peer_group and dynamic at the end of
+ *          bgp_peer_config_details.
+ *          default-originate: bgp_peer_set_default_originate, and
+ *          default_originate_ipv4/ipv6 at the end of
+ *          bgp_peer_config_details.
+ *          IPv6 soft reconfiguration inbound: bgp_route_dump view
+ *          RECEIVED for IPv6.
+ *          IPv6 Type 5 prefixes are programmed: bgp_evpn_fib_prefix_details
+ *          has a vl_api_prefix_t prefix, not vl_api_ip4_prefix_t.
+ */
+
+option version = "2.6.0";
+import "vnet/interface_types.api";
+import "vnet/ip/ip_types.api";
+import "vnet/ethernet/ethernet_types.api";
+
+enum bgp_conn_mode : u8
+{
+  BGP_API_CONN_MODE_ACTIVE = 0,
+  BGP_API_CONN_MODE_PASSIVE = 1,
+};
+
+/* ADD-PATH flags for L2VPN EVPN (RFC 7911) */
+enum bgp_add_path : u8
+{
+  BGP_API_ADD_PATH_NONE = 0,
+  BGP_API_ADD_PATH_RECEIVE = 1,
+  BGP_API_ADD_PATH_SEND = 2,
+  BGP_API_ADD_PATH_BOTH = 3,
+};
+
+enum bgp_afi_safi : u8
+{
+  BGP_API_AFI_SAFI_IPV4_UNICAST = 0,
+  BGP_API_AFI_SAFI_L2VPN_EVPN = 1,
+  BGP_API_AFI_SAFI_IPV6_UNICAST = 2,  /* filters, route refresh, summary */
+};
+
+/* Encapsulation of a VNI */
+enum bgp_evpn_encap : u8
+{
+  BGP_API_EVPN_ENCAP_KEEP = 0,   /* requests: as it is, VXLAN at first */
+  BGP_API_EVPN_ENCAP_VXLAN = 1,
+  BGP_API_EVPN_ENCAP_MPLS = 2,
+};
+
+/* Route target type (RFC 4360) */
+enum bgp_rt_type : u8
+{
+  BGP_API_RT_AS2 = 0,  /* 2-byte AS : 4-byte value */
+  BGP_API_RT_IP4 = 1,  /* IPv4 address (as u32, host order) : 2-byte value */
+  BGP_API_RT_AS4 = 2,  /* 4-byte AS : 2-byte value */
+};
+
+enum bgp_rt_direction : u8
+{
+  BGP_API_RT_IMPORT = 1,
+  BGP_API_RT_EXPORT = 2,
+  BGP_API_RT_BOTH = 3,
+};
+
+/* What to do with a VNI's route-map in bgp_evpn_vni_add_del */
+enum bgp_route_map_op : u8
+{
+  BGP_API_ROUTE_MAP_KEEP = 0,
+  BGP_API_ROUTE_MAP_SET = 1,
+  BGP_API_ROUTE_MAP_CLEAR = 2,  /* same as "route-map none" */
+};
+
+/* Why a received route was dropped */
+enum bgp_drop_reason : u8
+{
+  BGP_API_DROP_BD_LIMIT = 0,
+  BGP_API_DROP_TOTAL_LIMIT = 1,
+  BGP_API_DROP_PEER_LIMIT = 2,
+  BGP_API_DROP_LOW_MEMORY = 3,
+};
+
+/** \brief Route target. any_as: wildcard *:<local_admin> (import only). */
+typedef bgp_route_target
+{
+  vl_api_bgp_rt_type_t type;
+  bool any_as;
+  u32 global_admin;
+  u32 local_admin;
+};
+
+typedef bgp_route_map_rt
+{
+  vl_api_bgp_route_target_t rt;
+  vl_api_bgp_rt_direction_t direction;
+};
+
+/* =========================================================================
+ * Global
+ * ========================================================================= */
+
+autoendian autoreply define bgp_enable
+{
+  u32 client_index;
+  u32 context;
+};
+
+autoendian autoreply define bgp_disable
+{
+  u32 client_index;
+  u32 context;
+};
+
+autoendian autoreply define bgp_set_local_as
+{
+  u32 client_index;
+  u32 context;
+  u32 local_as;
+};
+
+/** \brief Router-id. Also the tunnel source of VNIs without an originator. */
+autoendian autoreply define bgp_set_router_id
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_address_t router_id;
+};
+
+/** \brief Global configuration and state */
+autoendian define bgp_get_config
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_get_config_reply
+{
+  u32 context;
+  i32 retval;
+  bool enabled;
+  u32 local_as;
+  vl_api_ip4_address_t router_id;
+  bool import_policy_any;
+  bool auto_rt_import;
+  bool auto_rt_any_as;
+  bool auto_rt_export;
+  u32 auto_rt_as;          /* 0: follows local-as */
+  u32 max_routes_per_bd;   /* 0: no limit */
+  u32 max_routes;
+  u32 max_tunnels;
+  u32 min_free_memory_mb;
+  u64 main_heap_free;      /* bytes, sampled every 5 s */
+  bool memory_low;
+};
+
+/** \brief Text of the last error returned by a bgp API call */
+autoendian define bgp_get_last_error
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_get_last_error_reply
+{
+  u32 context;
+  i32 retval;
+  string error[256];
+};
+
+/* =========================================================================
+ * Peers
+ * ========================================================================= */
+
+/** \brief Add BGP peer (0.1.0). Connects at once (active mode). Use
+    bgp_peer_add_v2 for timers and options. */
+autoendian autoreply define bgp_peer_add
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_address_t remote_addr;
+  vl_api_ip4_address_t local_addr;
+  u32 remote_as;
+  u32 local_as [default=0];
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  u8 connection_mode [default=0];
+};
+
+/** \brief Add BGP peer with every option.
+    @param hold_time - 0 or 3-65535
+    @param max_routes - EVPN routes accepted from the peer, 0 = no limit
+    @param enable - start the session now (else bgp_peer_enable_disable)
+*/
+autoendian autoreply define bgp_peer_add_v2
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_address_t local_addr;
+  u32 remote_as;
+  u32 local_as [default=0];
+  vl_api_interface_index_t sw_if_index [default=0xffffffff];
+  vl_api_bgp_conn_mode_t mode [default=0];
+  u32 hold_time [default=180];
+  u32 connect_retry [default=120];
+  vl_api_bgp_add_path_t add_path [default=0];
+  u32 max_routes [default=0];
+  bool max_routes_warning_only [default=false];
+  bool soft_reconfig_inbound [default=false];
+  bool enable [default=true];
+};
+
+/** \brief Delete a peer: Cease/Peer De-configured, routes removed */
+autoendian autoreply define bgp_peer_del
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+/** \brief Enable (connect now, fresh backoff) or disable (Cease/Admin
+    Shutdown, no reconnect) a peer */
+autoendian autoreply define bgp_peer_enable_disable
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable;
+};
+
+autoendian autoreply define bgp_peer_set_mode
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_conn_mode_t mode;
+};
+
+/** \brief ADD-PATH for L2VPN EVPN; applies on the next session */
+autoendian autoreply define bgp_peer_set_add_path
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_add_path_t add_path;
+};
+
+/** \brief Per-peer EVPN route limit (0 = none). Exceeded: Cease/Maximum
+    Number of Prefixes Reached, unless warning_only. */
+autoendian autoreply define bgp_peer_set_max_routes
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  u32 max_routes;
+  bool warning_only;
+};
+
+autoendian autoreply define bgp_peer_set_soft_reconfig
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable;
+};
+
+/** \brief iBGP / eBGP settings of a peer (bgp peer set). Only the fields
+    whose set_* flag is true change. A peer is iBGP when its remote AS is the
+    local AS. The connection mode (active / passive) is bgp_peer_set_mode.
+    @param local_pref - sent to iBGP peers; given to routes from eBGP peers,
+                        whose LOCAL_PREF is ignored. Default 100.
+    @param next_hop_self - advertise our address as next hop: that of
+                        update-source, else the session's
+    @param enforce_first_as - eBGP: the leftmost AS of a received path must be
+                              the peer's AS, else its routes are treated as
+                              withdrawn. Default true.
+    @param allowas_in - times our AS may appear in a received path (0-10),
+                        default 0 (AS loop: treated as withdrawn)
+    @param afi_ipv4_unicast, afi_l2vpn_evpn - address families offered in
+                        our OPEN (both by default; at least one). Used only
+                        if the peer offers them too. Apply from the next
+                        session (bgp_peer_clear to renegotiate now).
+    @param update_source_sw_if_index - source the TCP session from this
+                        interface's first address (e.g. a loopback that is
+                        not the signaling interface); ~0 clears it. Used
+                        from the next connection, and at once as our next
+                        hop. A peer local address, when set, takes
+                        precedence.
+    @param update_source_addr - an address of ours, of the peer's address
+                        family, in place of the interface (which is then
+                        ignored); zero: use the interface
+*/
+autoendian autoreply define bgp_peer_set_options
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool set_local_pref;
+  u32 local_pref;
+  bool set_next_hop_self;
+  bool next_hop_self;
+  bool set_enforce_first_as;
+  bool enforce_first_as;
+  bool set_allowas_in;
+  u8 allowas_in;
+  bool set_update_source;
+  vl_api_interface_index_t update_source_sw_if_index;
+  vl_api_address_t update_source_addr;
+  bool set_afi_ipv4_unicast;
+  bool afi_ipv4_unicast;
+  bool set_afi_l2vpn_evpn;
+  bool afi_l2vpn_evpn;
+};
+
+/** \brief iBGP / eBGP settings of peers. remote_addr 0.0.0.0: all peers. */
+autoendian define bgp_peer_options_dump
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+/** \brief One peer's iBGP / eBGP settings.
+    @param is_ibgp - remote AS == local AS
+    @param mode - active or passive
+    @param as_path_rejected - routes treated as withdrawn for an AS loop or
+                              a wrong leftmost AS (cumulative)
+    @param update_source_sw_if_index - ~0: none, or an address is set
+    @param update_source_addr - zero: none, or an interface is set
+    @param next_hop_self_ip4, next_hop_self_ip6 - on an established session:
+                         our address as next hop of IPv4 and of IPv6 routes
+                         (zero: none)
+    @param source_addr - the address the next connection is sourced from
+                         (local address or update-source), 0.0.0.0: the
+                         egress interface's address
+*/
+define bgp_peer_options_details
+{
+  u32 context;
+  vl_api_address_t remote_addr;
+  u32 remote_as;
+  u32 local_as;
+  bool is_ibgp;
+  vl_api_bgp_conn_mode_t mode;
+  u32 local_pref;
+  bool next_hop_self;
+  bool enforce_first_as;
+  u8 allowas_in;
+  u64 as_path_rejected;
+  vl_api_interface_index_t update_source_sw_if_index;
+  vl_api_address_t update_source_addr;
+  vl_api_address_t source_addr;
+  vl_api_ip4_address_t next_hop_self_ip4;
+  vl_api_ip6_address_t next_hop_self_ip6;
+  bool afi_ipv4_unicast;
+  bool afi_l2vpn_evpn;
+  bool negotiated_ipv4_unicast;
+  bool negotiated_l2vpn_evpn;
+};
+
+/** \brief What this VPP can do. evpn_dataplane false: vxlan_plugin.so is not
+    loaded, so the plugin is a BGP speaker only (IPv4 unicast and L2VPN EVPN
+    routes are exchanged and stored; no VXLAN tunnel, L2FIB or EVPN FIB
+    entry is programmed). */
+autoendian define bgp_get_features
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_get_features_reply
+{
+  u32 context;
+  i32 retval;
+  bool evpn_dataplane;   /* for VXLAN; MPLS always works */
+  bool vxlan_loaded;
+  bool tcp_auth;	 /* TCP-MD5 and TCP-AO */
+};
+
+/** \brief Reset sessions: Cease/Admin Reset, reconnect after 5 s.
+    @param all - every session that is not Idle (remote_addr ignored)
+*/
+autoendian autoreply define bgp_peer_clear
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool all;
+};
+
+/** \brief Inbound soft reconfiguration: re-evaluate the peer's routes */
+autoendian autoreply define bgp_peer_soft_in
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+/** \brief Outbound soft reconfiguration: send the peer every route again */
+autoendian autoreply define bgp_peer_soft_out
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+autoendian autoreply define bgp_peer_route_refresh
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_afi_safi_t afi_safi;
+};
+
+/** \brief Peers (0.1.0): basic fields. Use bgp_peer_v2_dump for state and
+    counters. */
+autoendian define bgp_peer_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_peer_details
+{
+  u32 context;
+  vl_api_ip4_address_t remote_addr;
+  vl_api_ip4_address_t local_addr;
+  u32 remote_as;
+  u32 local_as;
+  u8 state;
+  u32 uptime;
+};
+
+/** \brief Peers with session state, negotiated capabilities and route
+    counters. remote_addr 0.0.0.0: all peers. */
+autoendian define bgp_peer_v2_dump
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+/** \brief One peer.
+    @param state - 0 Idle, 1 Connect, 2 Active, 3 OpenSent, 4 OpenConfirm,
+                   5 Established
+    @param evpn_accepted - EVPN routes stored now
+    @param evpn_imported - stored and passing import policy
+    @param evpn_filtered - stored but not imported
+    @param evpn_dropped - cumulative, per reason (vl_api_bgp_drop_reason_t)
+*/
+define bgp_peer_v2_details
+{
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_address_t local_addr;
+  u32 remote_as;
+  u32 local_as;
+  vl_api_bgp_conn_mode_t mode;
+  bool enabled;
+  u8 state;
+  f64 state_age;               /* seconds in the current state */
+  f64 uptime;                  /* seconds Established, 0 otherwise */
+  u32 hold_time;               /* configured */
+  u32 connect_retry;
+  u32 negotiated_hold_time;
+  u32 negotiated_keepalive;
+  u8 last_error_code;          /* last NOTIFICATION sent or received */
+  u8 last_error_subcode;
+  bool cap_ipv4_unicast;
+  bool cap_l2vpn_evpn;
+  bool cap_route_refresh;
+  bool cap_enhanced_route_refresh;
+  vl_api_bgp_add_path_t add_path;  /* configured */
+  bool add_path_rx;            /* negotiated */
+  bool add_path_tx;
+  u32 max_routes;
+  bool max_routes_warning_only;
+  bool soft_reconfig_inbound;
+  u64 evpn_received;
+  u64 evpn_withdrawn;
+  u32 evpn_accepted;
+  u32 evpn_imported;
+  u32 evpn_filtered;
+  u64 evpn_dropped[4];
+  u64 ipv4_received;
+  u64 ipv4_withdrawn;
+  u32 ipv4_routes;
+};
+
+/** \brief Peer state change event; register with
+    want_bgp_peer_state_change_events */
+define bgp_peer_state_change_event
+{
+  u32 client_index;
+  u32 pid;
+  vl_api_address_t remote_addr;
+  u8 state;
+};
+
+service {
+  rpc want_bgp_peer_state_change_events returns want_bgp_peer_state_change_events_reply
+    events bgp_peer_state_change_event;
+};
+
+autoendian autoreply define want_bgp_peer_state_change_events
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+  u32 pid;
+};
+
+/* =========================================================================
+ * IPv4 unicast
+ * ========================================================================= */
+
+/** \brief Policy of a routing table for IPv4 unicast routes (full state).
+    Received routes with one of the route-map's import route targets go into
+    the table; its export route targets are attached to our prefixes in it.
+    @param is_add - 0: forget the table: its BGP routes are removed, our
+                    prefixes in it withdrawn. Table 0: back to the defaults.
+    @param table_id - 0: the main table
+    @param route_map - bgp_evpn_route_map_rt_add_del; need not exist yet.
+                       Empty (table 0 only): import every route.
+    @param install - put the imported routes in the table
+    @param advertise - tell the peers our prefixes in the table, and other
+                       peers' routes imported into it
+*/
+autoendian autoreply define bgp_ipv4_table_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 table_id;
+  string route_map[64];
+  bool install [default=true];
+  bool advertise [default=true];
+};
+
+autoendian define bgp_ipv4_table_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_ipv4_table_details
+{
+  u32 context;
+  u32 table_id;
+  string route_map[64];
+  bool route_map_defined;
+  bool install;
+  bool advertise;
+  u32 n_routes;       /* BGP routes in the table */
+  u32 imported;       /* learned prefixes it imports, installed or not */
+  u32 exported;       /* our prefixes of the table that a peer has */
+};
+
+/** \brief Announce or withdraw an IPv4 prefix of a routing table. A prefix
+    can be announced from one table only. */
+autoendian autoreply define bgp_ipv4_prefix_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip4_prefix_t prefix;
+  vl_api_ip4_address_t next_hop;  /* 0.0.0.0: our address */
+  u32 table_id;                   /* ignored when withdrawing */
+};
+
+/** \brief Announce an IPv4 prefix (main table) to every established peer */
+autoendian autoreply define bgp_announce_prefix
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  vl_api_ip4_address_t next_hop;
+};
+
+autoendian autoreply define bgp_withdraw_prefix
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+};
+
+/* =========================================================================
+ * EVPN: VNIs, policy, limits
+ * ========================================================================= */
+
+/** \brief Map (is_add) or unmap a VNI to a bridge domain.
+    @param originator_sw_if_index - tunnel source interface; ~0 keeps the
+           current one (router-id if never set)
+    @param route_map_op - keep, set (route_map) or clear the VNI's route-map
+    @param encap - VXLAN, or EVPN over MPLS (RFC 7432)
+    @param label - MPLS: the label we advertise and receive on; 0 keeps it, or
+           chooses a free one
+*/
+autoendian autoreply define bgp_evpn_vni_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 vni;
+  u32 bd_id;
+  vl_api_interface_index_t originator_sw_if_index [default=0xffffffff];
+  vl_api_bgp_route_map_op_t route_map_op [default=0];
+  vl_api_bgp_evpn_encap_t encap [default=0];
+  u32 label [default=0];
+  string route_map[64];
+};
+
+/** \brief L3VNI for Type 5 routes: the BD's BVI is in the tenant VRF.
+    @param encap, label - as bgp_evpn_vni_add_del */
+autoendian autoreply define bgp_evpn_l3vni_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 vni;
+  u32 bd_id;
+  vl_api_interface_index_t bvi_sw_if_index;
+  vl_api_bgp_evpn_encap_t encap [default=0];
+  u32 label [default=0];
+};
+
+autoendian define bgp_evpn_vni_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief One VNI mapping and its route counts */
+define bgp_evpn_vni_details
+{
+  u32 context;
+  u32 vni;
+  u32 bd_id;
+  bool is_l3vni;
+  vl_api_interface_index_t originator_sw_if_index;  /* ~0: router-id */
+  vl_api_interface_index_t bvi_sw_if_index;         /* L3VNI */
+  vl_api_ip4_address_t local_vtep;
+  string route_map[64];
+  bool route_map_defined;
+  vl_api_bgp_evpn_encap_t encap;
+  u32 label;           /* MPLS: ours, else 0 */
+  u32 routes;          /* EVPN routes stored for the VNI */
+  u64 dropped;         /* cumulative */
+  u32 imported;        /* of those routes, by the import policy */
+  u32 exported;        /* our routes of the VNI that a peer has */
+  bool arp_suppress;   /* 2.6.0 */
+};
+
+/** \brief ARP/ND suppression for a configured VNI (2.6.0): the IPs of
+    remote MACs (Type 2 MAC/IP routes) go into the bridge domain's ARP/ND
+    table, and VPP answers for them instead of flooding.
+*/
+autoendian autoreply define bgp_evpn_vni_set_arp_suppress
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  bool enable;
+};
+
+/** \brief Add or delete a route target of an EVPN route-map (created on
+    first add) */
+autoendian autoreply define bgp_evpn_route_map_rt_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  vl_api_bgp_route_target_t rt;
+  vl_api_bgp_rt_direction_t direction;
+};
+
+autoendian autoreply define bgp_evpn_route_map_del
+{
+  u32 client_index;
+  u32 context;
+  string name[64];
+};
+
+autoendian define bgp_evpn_route_map_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_evpn_route_map_details
+{
+  u32 context;
+  string name[64];
+  u32 n_rts;
+  vl_api_bgp_route_map_rt_t rts[n_rts];
+};
+
+/** \brief any: import every route for a mapped VNI; else a route needs a
+    route target in its VNI's import set (default) */
+autoendian autoreply define bgp_evpn_set_import_policy
+{
+  u32 client_index;
+  u32 context;
+  bool any;
+};
+
+/** \brief Auto route targets <AS>:<VNI> (full state). Field names avoid
+    Python keywords (import, as) so vpp_papi callers can pass them.
+    @param import_rt - auto RT in every VNI's import set
+    @param any_as - import matches <any AS>:<VNI>
+    @param export_rt - attach the auto RT to our routes
+    @param template_as - AS of the auto RT, 0 = local-as
+*/
+autoendian autoreply define bgp_evpn_set_auto_rt
+{
+  u32 client_index;
+  u32 context;
+  bool import_rt;
+  bool any_as;
+  bool export_rt;
+  u32 template_as;
+};
+
+/** \brief Memory guard rails (full state, 0 = no limit) */
+autoendian autoreply define bgp_evpn_set_limits
+{
+  u32 client_index;
+  u32 context;
+  u32 max_routes_per_bd;
+  u32 max_routes;
+  u32 max_tunnels;
+  u32 min_free_memory_mb;
+};
+
+/** \brief Duplicate MAC detection (RFC 7432 15.1), full state: a MAC that
+    moves more than max_moves times in time seconds is frozen until cleared.
+    The default: on, 5 moves in 180 s.
+*/
+autoendian autoreply define bgp_evpn_set_dup_mac_detection
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+  u32 max_moves;
+  u32 time;
+};
+
+autoendian define bgp_evpn_get_dup_mac_detection
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Its settings and counts.
+    @param frozen - MACs frozen now
+    @param watched - MACs that moved in their window, not frozen
+    @param frozen_total - MACs frozen since start
+*/
+define bgp_evpn_get_dup_mac_detection_reply
+{
+  u32 context;
+  i32 retval;
+  bool enable;
+  u32 max_moves;
+  u32 time;
+  u32 frozen;
+  u32 watched;
+  u64 frozen_total;
+};
+
+/** \brief The MACs that moved: frozen and watched */
+autoendian define bgp_evpn_dup_mac_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief One MAC.
+    @param moves - in the window
+    @param seq - the highest MAC Mobility sequence seen
+    @param age - seconds since it was frozen, or since the window started
+*/
+define bgp_evpn_dup_mac_details
+{
+  u32 context;
+  u32 vni;
+  vl_api_mac_address_t mac;
+  u32 moves;
+  u32 seq;
+  bool frozen;
+  u32 age;
+};
+
+/** \brief Release duplicate MACs: their routes are used and ours sent
+    again. vni 0: any VNI; mac 00:00:00:00:00:00: any MAC.
+*/
+autoendian autoreply define bgp_evpn_dup_mac_clear
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  vl_api_mac_address_t mac;
+};
+
+/* =========================================================================
+ * EVPN: Ethernet Segments
+ * ========================================================================= */
+
+autoendian autoreply define bgp_evpn_es_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u8 esi[10];
+  vl_api_interface_index_t sw_if_index;
+  bool single_active;
+};
+
+autoendian define bgp_evpn_es_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_evpn_es_details
+{
+  u32 context;
+  u8 esi[10];
+  vl_api_interface_index_t sw_if_index;
+  u32 bd_id;            /* ~0: not in a bridge domain */
+  u32 vni;
+  bool single_active;
+  bool is_df;
+  bool df_wait;
+  u32 n_members;
+  vl_api_ip4_address_t members[n_members];
+};
+
+/* =========================================================================
+ * EVPN: our routes
+ * ========================================================================= */
+
+/** \brief Announce (is_add) or withdraw a Type 2 MAC/IP route */
+autoendian autoreply define bgp_evpn_mac_ip_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_mac_address_t mac;
+  vl_api_ip4_address_t ip;        /* 0.0.0.0: MAC only */
+  u32 vni;
+  u32 ethernet_tag;
+  vl_api_ip4_address_t next_hop;
+};
+
+/** \brief Announce (is_add) or withdraw a Type 3 IMET route */
+autoendian autoreply define bgp_evpn_imet_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 vni;
+  u32 ethernet_tag;
+  vl_api_ip4_address_t originating_ip;
+  vl_api_ip4_address_t next_hop;
+};
+
+/** \brief Announce (is_add) or withdraw a Type 5 IP prefix route */
+autoendian autoreply define bgp_evpn_prefix_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip4_prefix_t prefix;
+  u32 l3vni;
+  vl_api_ip4_address_t gw;
+};
+
+/** \brief Announce the Type 3 route of a mapped bridge domain */
+autoendian autoreply define bgp_evpn_announce_bd
+{
+  u32 client_index;
+  u32 context;
+  u32 bd_id;
+};
+
+/** \brief 0.1.0: same as bgp_evpn_mac_ip_add_del is_add=1 (mpls_label and
+    ip_len ignored: the label carries the VNI) */
+autoendian autoreply define bgp_announce_evpn_mac_ip
+{
+  u32 client_index;
+  u32 context;
+  u8 mac_addr[6];
+  vl_api_ip4_address_t ip_addr;
+  u8 ip_len;
+  u32 vni;
+  u32 ethernet_tag;
+  u32 mpls_label;
+  vl_api_ip4_address_t next_hop;
+};
+
+/** \brief 0.1.0: same as bgp_evpn_imet_add_del is_add=1 */
+autoendian autoreply define bgp_announce_evpn_imet
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  u32 ethernet_tag;
+  vl_api_ip4_address_t originating_router_ip;
+  vl_api_ip4_address_t next_hop;
+};
+
+/* =========================================================================
+ * EVPN: state
+ * ========================================================================= */
+
+/** \brief Programmed state and drop totals */
+autoendian define bgp_evpn_dataplane_summary
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_evpn_dataplane_summary_reply
+{
+  u32 context;
+  i32 retval;
+  u32 tunnels;
+  u32 flood_tunnels;
+  u32 adopted_tunnels;
+  u32 macs;
+  u32 local_es_macs;
+  u32 prefixes;
+  u32 rib_routes;
+  u32 pending;
+  u64 dropped[4];          /* per vl_api_bgp_drop_reason_t */
+  u64 tunnels_refused;
+};
+
+/** \brief Stored EVPN routes (Adj-RIB-In). peer 0.0.0.0: all peers. */
+autoendian define bgp_evpn_rib_dump
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t peer;
+};
+
+/** \brief One stored route.
+    @param route_type - 1-5
+    @param ip, ip_len - Type 2 IP, Type 3/4 originating IP, Type 5 prefix
+           (ip_len 0/32/128 bits)
+    @param best - Type 2: the route the dataplane uses for its MAC
+    @param mpls - an MPLS route: mpls_label is the peer's label, vni the VNI
+           here that its route targets name (0: none)
+    @param reason - why it is used or not, as in "show bgp l2vpn evpn rib
+           detail" (2.4.0)
+*/
+define bgp_evpn_rib_details
+{
+  u32 context;
+  vl_api_address_t peer;
+  u32 path_id;
+  u8 route_type;
+  u8 rd[8];
+  u8 esi[10];
+  u32 ethernet_tag;
+  vl_api_mac_address_t mac;
+  u8 ip_len;
+  u8 ip[16];
+  u8 prefix_len;
+  u32 vni;
+  bool mpls;
+  u32 mpls_label;
+  vl_api_ip4_address_t vtep;
+  u32 mobility_seq;
+  bool sticky;
+  bool imported;
+  bool best;
+  bool stale;
+  string reason[160];
+};
+
+/** \brief Route drop event: the first drop of an episode, then at most one
+    summary every 10 s while drops continue. Register with
+    want_bgp_evpn_drop_events. */
+define bgp_evpn_drop_event
+{
+  u32 client_index;
+  u32 pid;
+  vl_api_bgp_drop_reason_t reason;
+  vl_api_address_t peer;   /* 0.0.0.0 in summaries */
+  u32 vni;
+  u8 route_type;
+  u64 dropped_total;           /* cumulative, all reasons */
+};
+
+service {
+  rpc want_bgp_evpn_drop_events returns want_bgp_evpn_drop_events_reply
+    events bgp_evpn_drop_event;
+};
+
+autoendian autoreply define want_bgp_evpn_drop_events
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+  u32 pid;
+};
+
+/** \brief bgp { } startup configuration entries and their status */
+autoendian define bgp_startup_config_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_startup_config_details
+{
+  u32 context;
+  string command[256];
+  string status[256];   /* "applied", "pending: ...", "failed: ..." */
+};
+
+/*
+ * Local Variables:
+ * eval: (c-set-style "gnu")
+ * End:
+ */
+
+/* =========================================================================
+ * 1.3.0: peers
+ * ========================================================================= */
+
+enum bgp_remove_private_as_mode : u8
+{
+  BGP_API_REMOVE_PRIVATE_AS_OFF = 0,
+  BGP_API_REMOVE_PRIVATE_AS_ON = 1,   /* a path of private ASNs only */
+  BGP_API_REMOVE_PRIVATE_AS_ALL = 2,  /* every private ASN */
+};
+
+enum bgp_policy_type : u8
+{
+  BGP_API_POLICY_PREFIX_LIST = 0,
+  BGP_API_POLICY_COMMUNITY_LIST = 1,
+  BGP_API_POLICY_AS_PATH_LIST = 2,
+  BGP_API_POLICY_ROUTE_POLICY = 3,
+};
+
+/* route-policy "set next-hop". Outbound: address, self, unchanged; inbound:
+ * address, peer address. */
+enum bgp_next_hop_type : u8
+{
+  BGP_API_NEXT_HOP_NONE = 0,      /* not changed by the policy */
+  BGP_API_NEXT_HOP_ADDRESS = 1,   /* next_hop */
+  BGP_API_NEXT_HOP_SELF = 2,      /* our address on the session */
+  BGP_API_NEXT_HOP_UNCHANGED = 3, /* as learned, also to eBGP */
+  BGP_API_NEXT_HOP_PEER = 4,      /* the peer's address */
+};
+
+enum bgp_rpki_match : u8
+{
+  BGP_API_RPKI_ANY = 0,
+  BGP_API_RPKI_NOT_FOUND = 1,
+  BGP_API_RPKI_VALID = 2,
+  BGP_API_RPKI_INVALID = 3,
+};
+
+/** \brief Redistribute connected and static IPv4 routes to the peer (full
+    state). At once, also for an established session; followed afterwards. */
+autoendian autoreply define bgp_peer_set_redistribute
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool connected;
+  bool static_routes;
+};
+
+/** \brief default-originate (2.6.0): send the peer a default route of the
+    family (0.0.0.0/0 or ::/0) ourselves, in place of a learned one. At once.
+    afi_safi: IPv4 or IPv6 unicast. */
+autoendian autoreply define bgp_peer_set_default_originate
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_afi_safi_t afi_safi;
+  bool enable;
+};
+
+/** \brief ADD-PATH for either address family; applies on the next session */
+autoendian autoreply define bgp_peer_set_add_path_v2
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_afi_safi_t afi_safi;
+  vl_api_bgp_add_path_t add_path;
+};
+
+/** \brief Per-peer route limit (0 = none) for either address family. Exceeded:
+    Cease/Maximum Number of Prefixes Reached, unless warning_only. */
+autoendian autoreply define bgp_peer_set_max_routes_v2
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_afi_safi_t afi_safi;
+  u32 max_routes;
+  bool warning_only;
+};
+
+/** \brief BFD for the peer.
+    @param interval_ms - 10-60000, 0: keep (300 at first)
+    @param multiplier - 1-50, 0: keep (3 at first)
+*/
+autoendian autoreply define bgp_peer_set_bfd
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable;
+  u32 interval_ms;
+  u8 multiplier;
+};
+
+/** \brief Graceful restart (RFC 4724; full state). The capability is in the
+    next OPEN.
+    @param restart_time - advertised, 0-4095 s
+    @param stale_time - stale routes kept after the session is back, 1-3600 s
+*/
+autoendian autoreply define bgp_peer_set_graceful_restart
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable [default=true];
+  u32 restart_time [default=120];
+  u32 stale_time [default=360];
+};
+
+/** \brief TTL security (RFC 5082). hops: 1-254, 0: off */
+autoendian autoreply define bgp_peer_set_ttl_security
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  u8 hops;
+};
+
+/** \brief A filter of the peer's IPv4 unicast routes.
+    @param type - prefix list, community list or route-policy
+    @param name - need not exist yet. Empty: none.
+*/
+autoendian autoreply define bgp_peer_set_filter
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool inbound;
+  vl_api_bgp_policy_type_t type;
+  string name[64];
+  vl_api_bgp_afi_safi_t afi_safi; /* default: IPv4 unicast */
+};
+
+/** \brief Offer IPv6 unicast to the peer; applies on the next session */
+autoendian autoreply define bgp_peer_set_ipv6_unicast
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable;
+};
+
+/** \brief IPv4 routes with IPv6 next hops (RFC 8950); applies on the next
+    session */
+autoendian autoreply define bgp_peer_set_extended_nexthop
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable;
+};
+
+/** \brief Route reflector client (RFC 4456) */
+autoendian autoreply define bgp_peer_set_route_reflector_client
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool enable;
+};
+
+/** \brief Private ASNs in paths sent to the peer; applies to UPDATEs from now on */
+autoendian autoreply define bgp_peer_set_remove_private_as
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_remove_private_as_mode_t mode;
+};
+
+/** \brief Another local AS for the peer; applies from the next OPEN.
+    @param local_as - 0: none (the global one)
+    @param dual_as - our real AS after it in the paths we send
+    @param prepend_inbound - put it on the paths we receive
+*/
+autoendian autoreply define bgp_peer_set_local_as
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  u32 local_as;
+  bool dual_as;
+  bool prepend_inbound;
+};
+
+/** \brief MinRouteAdvertisementInterval, 0-600 s, 0: off */
+autoendian autoreply define bgp_peer_set_mrai
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  u32 seconds;
+};
+
+/** \brief Disable the peer (or, with reset, reset its session) with a shutdown
+    message for it (RFC 9003, at most 255 octets) */
+autoendian autoreply define bgp_peer_shutdown
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool reset;
+  string message[256];
+};
+
+/** \brief Settings of peers. remote_addr 0.0.0.0: all peers. */
+autoendian define bgp_peer_config_dump
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+/** \brief The settings of one peer that bgp_peer_v2_details and
+    bgp_peer_options_details do not have. Empty names: none. */
+define bgp_peer_config_details
+{
+  u32 context;
+  vl_api_address_t remote_addr;
+  bool redistribute_connected;
+  bool redistribute_static;
+  vl_api_bgp_add_path_t add_path_ipv4;
+  vl_api_bgp_add_path_t add_path_evpn;
+  u32 max_ipv4_routes;
+  bool max_ipv4_warning_only;
+  u32 max_ipv6_routes;
+  bool max_ipv6_warning_only;
+  bool bfd;
+  u32 bfd_interval_ms;
+  u8 bfd_multiplier;
+  bool graceful_restart;
+  u32 restart_time;
+  u32 stale_time;
+  u8 ttl_security_hops;
+  bool afi_ipv6_unicast;
+  bool extended_nexthop;
+  bool route_reflector_client;
+  vl_api_bgp_remove_private_as_mode_t remove_private_as;
+  u32 local_as;
+  bool dual_as;
+  bool prepend_inbound;
+  u32 mrai;
+  string prefix_list_in[64];
+  string prefix_list_out[64];
+  string community_list_in[64];
+  string community_list_out[64];
+  string route_policy_in[64];
+  string route_policy_out[64];
+  string ipv6_prefix_list_in[64];
+  string ipv6_prefix_list_out[64];
+  string ipv6_community_list_in[64];
+  string ipv6_community_list_out[64];
+  string ipv6_route_policy_in[64];
+  string ipv6_route_policy_out[64];
+  vl_api_bgp_add_path_t add_path_ipv6; /* 2.6.0 */
+  bool default_originate_ipv4;         /* 2.6.0 */
+  bool default_originate_ipv6;
+  string peer_group[64];               /* 2.6.0: "" for none */
+  bool dynamic;                        /* made by a listen range */
+};
+
+/* =========================================================================
+ * 1.3.0: global
+ * ========================================================================= */
+
+/** \brief Memory guard rails with the IPv4 and IPv6 route limits (full state, 0 = no limit) */
+autoendian autoreply define bgp_set_limits
+{
+  u32 client_index;
+  u32 context;
+  u32 max_routes_per_bd;
+  u32 max_routes;
+  u32 max_tunnels;
+  u32 min_free_memory_mb;
+  u32 max_ipv4_routes;
+  u32 max_ipv6_routes;
+};
+
+/** \brief Size of the BGP heap; only while BGP is disabled */
+autoendian autoreply define bgp_set_memory_size
+{
+  u32 client_index;
+  u32 context;
+  u32 size_mb;
+};
+
+/** \brief Route reflector cluster-id. 0.0.0.0: the router-id. */
+autoendian autoreply define bgp_set_cluster_id
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_address_t cluster_id;
+};
+
+/** \brief Confederation identifier (RFC 5065), 0: none. Applies to sessions
+    from their next OPEN. */
+autoendian autoreply define bgp_set_confederation_id
+{
+  u32 client_index;
+  u32 context;
+  u32 confederation_id;
+};
+
+/** \brief Another member AS of the confederation */
+autoendian autoreply define bgp_confederation_peer_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  u32 member_as;
+};
+
+/** \brief Drop every received IPv4 route; peers re-send them on a refresh */
+autoendian autoreply define bgp_clear_rib
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief RFC 8212: an eBGP peer without a filter in a direction exchanges no
+    IPv4 unicast routes in it. On by default; applied to all peers at once.
+*/
+autoendian autoreply define bgp_set_ebgp_requires_policy
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+autoendian define bgp_get_ebgp_requires_policy
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_get_ebgp_requires_policy_reply
+{
+  u32 context;
+  i32 retval;
+  bool enable;
+};
+
+/** \brief The global settings that bgp_get_config does not have */
+autoendian define bgp_get_config_v2
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_get_config_v2_reply
+{
+  u32 context;
+  i32 retval;
+  u32 max_ipv4_routes;
+  u32 max_ipv6_routes;
+  u64 memory_size;
+  vl_api_ip4_address_t cluster_id;
+  u32 ipv4_max_paths;
+  bool ipv4_multipath_relax;
+  bool dampening;
+  u32 dampening_half_life;
+  u32 dampening_reuse;
+  u32 dampening_suppress;
+  u32 dampening_max_suppress;
+  vl_api_ip6_address_t ipv6_next_hop;
+  bool ipv6_install;
+  bool rpki_reject_invalid;
+  u64 refused_connections;
+  u32 confederation_id;
+  u32 n_confederation_peers;
+  u32 confederation_peers[n_confederation_peers];
+};
+
+/* =========================================================================
+ * 1.3.0: IPv4 and IPv6 unicast
+ * ========================================================================= */
+
+/** \brief Our IPv4 prefixes: announced and redistributed */
+autoendian define bgp_ipv4_prefix_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief One of our prefixes.
+    @param next_hop - 0.0.0.0: our address
+    @param origin - 0 IGP, 1 EGP, 2 INCOMPLETE
+    @param is_connected, is_static - redistributed, only to the peers with
+           that setting. Both false: announced, to every peer.
+*/
+define bgp_ipv4_prefix_details
+{
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  vl_api_ip4_address_t next_hop;
+  u8 origin;
+  u32 table_id;
+  bool is_connected;
+  bool is_static;
+};
+
+/** \brief Equal-cost IPv4 paths in the FIB, 1-64.
+    @param relax - also across neighbouring ASes
+*/
+autoendian autoreply define bgp_ipv4_set_max_paths
+{
+  u32 client_index;
+  u32 context;
+  u32 max_paths [default=1];
+  bool relax;
+};
+
+/** \brief Equal-cost IPv6 paths in the FIB, 1-64 (2.6.0).
+    @param relax - also across neighbouring ASes
+*/
+autoendian autoreply define bgp_ipv6_set_max_paths
+{
+  u32 client_index;
+  u32 context;
+  u32 max_paths [default=1];
+  bool relax;
+};
+
+/** \brief IPv6 unicast settings (2.6.0): next hop (zero: auto), install,
+    maximum-paths and relax
+*/
+autoendian define bgp_ipv6_get_config
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_ipv6_get_config_reply
+{
+  u32 context;
+  i32 retval;
+  vl_api_ip6_address_t next_hop;
+  bool install;
+  u32 max_paths;
+  bool multipath_relax;
+};
+
+/** \brief An IPv4 aggregate, announced while a more specific route exists */
+autoendian autoreply define bgp_ipv4_aggregate_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip4_prefix_t prefix;
+  bool summary_only;
+};
+
+autoendian define bgp_ipv4_aggregate_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_ipv4_aggregate_details
+{
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  bool summary_only;
+  u32 n_contributing;
+};
+
+/** \brief Route flap damping (RFC 2439; full state). 0: the default.
+    @param half_life - s, 900
+    @param reuse - penalty, 750
+    @param suppress - penalty, 2000
+    @param max_suppress - s, 3600
+*/
+autoendian autoreply define bgp_ipv4_set_dampening
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+  u32 half_life;
+  u32 reuse;
+  u32 suppress;
+  u32 max_suppress;
+};
+
+/** \brief Forget the flap history: suppressed routes are used again */
+autoendian autoreply define bgp_clear_dampening
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Announce or withdraw an IPv6 prefix */
+autoendian autoreply define bgp_ipv6_network_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip6_prefix_t prefix;
+};
+
+autoendian define bgp_ipv6_network_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_ipv6_network_details
+{
+  u32 context;
+  vl_api_ip6_prefix_t prefix;
+};
+
+/** \brief IPv6 unicast (full state).
+    @param next_hop - ::: the address of the interface to the peer
+    @param install - received routes go into the main IPv6 table
+*/
+autoendian autoreply define bgp_ipv6_set_options
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip6_address_t next_hop;
+  bool install [default=true];
+};
+
+/* =========================================================================
+ * 1.3.0: policy
+ * ========================================================================= */
+
+/** \brief Add (or replace) or delete one entry of a prefix list. Lists are
+    created by their first entry; bgp_policy_del deletes one.
+    @param ge, le - prefix lengths matched; both 0: the prefix itself
+*/
+autoendian autoreply define bgp_prefix_list_entry_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  u32 seq;
+  bool permit;
+  vl_api_prefix_t prefix;
+  u8 ge;
+  u8 le;
+};
+
+define bgp_prefix_list_entry_details
+{
+  u32 context;
+  string name[64];
+  u32 seq;
+  bool permit;
+  vl_api_prefix_t prefix;
+  u8 ge;
+  u8 le;
+};
+
+/** \brief Add (or replace) or delete one entry of a community list. It matches
+    a route that has all the communities (<as> << 16 | <value>); none: any
+    route. */
+autoendian autoreply define bgp_community_list_entry_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  u32 seq;
+  bool permit;
+  u32 n_communities;
+  u32 communities[n_communities];
+};
+
+define bgp_community_list_entry_details
+{
+  u32 context;
+  string name[64];
+  u32 seq;
+  bool permit;
+  u32 n_communities;
+  u32 communities[n_communities];
+};
+
+/** \brief Add (or replace) or delete one entry of an AS-path list.
+    @param regex - on the path as "65001 65002"; _ is an AS boundary
+*/
+autoendian autoreply define bgp_as_path_list_entry_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  u32 seq;
+  bool permit;
+  string regex[256];
+};
+
+define bgp_as_path_list_entry_details
+{
+  u32 context;
+  string name[64];
+  u32 seq;
+  bool permit;
+  string regex[256];
+};
+
+typedef bgp_community_change
+{
+  u32 community;  /* <as> << 16 | <value> */
+  bool remove;    /* else add */
+};
+
+/** \brief A route-policy entry: all matches must hold (empty or ANY: not
+    used), then permit, with the changes, or deny.
+    @param prepend_count - times prepend_as is put on the AS path, 0-16
+    @param remove_communities - every community the route came with
+    @param next_hop - with next_hop_type ADDRESS: changes the routes of its
+      address family only
+*/
+typedef bgp_route_policy_entry
+{
+  string name[64];
+  u32 seq;
+  bool permit;
+  string match_prefix_list[64];
+  string match_community_list[64];
+  string match_as_path_list[64];
+  vl_api_bgp_rpki_match_t match_rpki;
+  bool set_local_pref;
+  u32 local_pref;
+  bool set_med;
+  u32 med;
+  u32 prepend_as;
+  u8 prepend_count;
+  bool remove_communities;
+  vl_api_bgp_next_hop_type_t next_hop_type;
+  vl_api_address_t next_hop;
+  u32 n_communities;
+  vl_api_bgp_community_change_t communities[n_communities];
+};
+
+/** \brief Add (or replace) or delete one entry of a route-policy */
+autoendian autoreply define bgp_route_policy_entry_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_bgp_route_policy_entry_t entry;
+};
+
+define bgp_route_policy_entry_details
+{
+  u32 context;
+  vl_api_bgp_route_policy_entry_t entry;
+};
+
+/** \brief Delete a whole list or route-policy */
+autoendian autoreply define bgp_policy_del
+{
+  u32 client_index;
+  u32 context;
+  vl_api_bgp_policy_type_t type;
+  string name[64];
+};
+
+autoendian define bgp_prefix_list_entry_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+autoendian define bgp_community_list_entry_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+autoendian define bgp_as_path_list_entry_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+autoendian define bgp_route_policy_entry_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/* =========================================================================
+ * 1.3.0: RPKI and BMP
+ * ========================================================================= */
+
+/** \brief RPKI cache (RPKI-RTR, RFC 8210). 0: the default.
+    @param port - 323
+    @param refresh, retry, expire - s: 3600, 600, 7200
+*/
+autoendian autoreply define bgp_rpki_cache_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip4_address_t address;
+  u16 port;
+  u32 refresh;
+  u32 retry;
+  u32 expire;
+};
+
+autoendian define bgp_rpki_cache_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_rpki_cache_details
+{
+  u32 context;
+  vl_api_ip4_address_t address;
+  u16 port;
+  u32 refresh;
+  u32 retry;
+  u32 expire;
+  bool connected;
+  bool has_data;
+  u32 n_roas;
+};
+
+/** \brief A ROA configured here. max_length 0: the prefix length. */
+autoendian autoreply define bgp_rpki_roa_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip4_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+};
+
+/** \brief The ROAs configured here (not those from caches) */
+autoendian define bgp_rpki_roa_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_rpki_roa_details
+{
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+};
+
+/** \brief An IPv6 ROA configured here (2.6.0). max_length 0: the prefix
+    length. */
+autoendian autoreply define bgp_rpki_roa6_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip6_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+};
+
+/** \brief The IPv6 ROAs configured here (2.6.0) */
+autoendian define bgp_rpki_roa6_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_rpki_roa6_details
+{
+  u32 context;
+  vl_api_ip6_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+};
+
+/** \brief Do not use paths that are RPKI invalid */
+autoendian autoreply define bgp_rpki_set_reject_invalid
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+/** \brief BMP station (RFC 7854).
+    @param retry - s between connection attempts, 0: 30
+*/
+autoendian autoreply define bgp_bmp_station_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_ip4_address_t address;
+  u16 port;
+  u32 retry;
+};
+
+autoendian define bgp_bmp_station_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_bmp_station_details
+{
+  u32 context;
+  vl_api_ip4_address_t address;
+  u16 port;
+  u32 retry;
+  bool connected;
+};
+
+/* =========================================================================
+ * 1.4.0: EVPN route lookup
+ * ========================================================================= */
+
+/* bgp_evpn_route_dump: whose routes */
+enum bgp_evpn_source : u8
+{
+  BGP_API_EVPN_SOURCE_ALL = 0,
+  BGP_API_EVPN_SOURCE_RECEIVED = 1,
+  BGP_API_EVPN_SOURCE_OWN = 2, /* each peer with L2VPN EVPN has them all */
+};
+
+/** \brief Every path of EVPN routes, received and our own. Zero fields match
+    everything.
+    @param route_type - 1 to 5, or 0 for all
+    @param mac - Type 2 only
+    @param ip, ip_len - Type 2 IP, or Type 3 and 4 originating IP (ip_len 32 /
+           128 bits, 0: any, also none)
+    @param use_prefix, prefix - Type 5 prefixes inside it (itself included),
+           and Type 2 IPs
+    @param use_bd, bd_id - the VNI of a bridge domain; if it has none, the VNI
+           of the same number, unless that is another bridge domain's
+    @param use_rd, rd - matched by value: <AS>:<n> of RD types 0 and 2 alike
+    @param use_rt, rt - with any_as: whatever the AS
+    @param peer - then without our own routes
+*/
+autoendian define bgp_evpn_route_dump
+{
+  u32 client_index;
+  u32 context;
+  u8 route_type;
+  vl_api_mac_address_t mac;
+  u8 ip_len;
+  u8 ip[16];
+  u32 vni;
+  vl_api_address_t peer;
+  bool use_prefix;
+  vl_api_prefix_t prefix;
+  bool use_bd;
+  u32 bd_id;
+  bool use_rd;
+  u8 rd[8];
+  bool use_rt;
+  vl_api_bgp_route_target_t rt;
+  vl_api_bgp_evpn_source_t source;
+};
+
+/** \brief One path. Sorted: the paths of a route follow each other, the best
+    first.
+    @param own - ours; peer, path_id, imported, best and age are then 0, and
+           rts those it is sent with
+    @param ip, ip_len - Type 2 IP, Type 3 and 4 originating IP, Type 5 prefix
+    @param prefix_len, router_mac - Type 5
+    @param learned - ours, from local MAC learning
+    @param bd_id - of the VNI, ~0: none here
+    @param best - Type 2: the best received path for its MAC
+    @param sw_if_index - Type 2: where VPP sends the MAC (the same in all its
+           paths); Type 3: the tunnel that floods to the VTEP; ~0: none
+    @param forwarding_vtep - Type 2: the VTEP behind sw_if_index, 0.0.0.0: a
+           local interface. Differs from the best path's with aliasing.
+    @param mpls, mpls_label - as bgp_evpn_rib_details; own: our label
+    @param forwarding_label - MPLS label VPP sends the MAC with, 0: none
+    @param age - s since it was received, or last changed by the peer
+    @param installed_for - s BGP has had it programmed, 0: it has not. Type 2:
+           the MAC, the same in all its paths
+    @param reason - received paths: why it is used or not (import policy;
+           MAC: why it is, or is not, the best path); "ours" for our own
+*/
+define bgp_evpn_route_details
+{
+  u32 context;
+  bool own;
+  bool learned;
+  vl_api_address_t peer;
+  u32 path_id;
+  u8 route_type;
+  u8 rd[8];
+  u8 esi[10];
+  u32 ethernet_tag;
+  vl_api_mac_address_t mac;
+  u8 ip_len;
+  u8 ip[16];
+  u8 prefix_len;
+  vl_api_mac_address_t router_mac;
+  u32 vni;
+  u32 bd_id;
+  bool mpls;
+  u32 mpls_label;
+  vl_api_ip4_address_t vtep;
+  u32 mobility_seq;
+  bool sticky;
+  bool imported;
+  bool best;
+  bool stale;
+  vl_api_interface_index_t sw_if_index;
+  vl_api_ip4_address_t forwarding_vtep;
+  u32 forwarding_label;
+  u32 age;
+  u32 installed_for;
+  string reason[160];
+  u32 n_rts;
+  vl_api_bgp_route_target_t rts[n_rts];
+};
+
+/* ---- what BGP holds per address family ("show bgp") ----------------------- */
+
+/** \brief Every address family, enabled or not: one bgp_family_details each */
+autoendian define bgp_family_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief EVPN routes of one type.
+    @param routes - learned from the peers, distinct NLRIs
+    @param paths - the same, each peer (and path ID) counted
+    @param imported - paths that passed the import policy
+    @param installed - Type 2: MACs, Type 3: flood tunnels, Type 5: prefixes
+    @param own - ours
+    @param exported - ours that at least one peer has
+*/
+typedef bgp_evpn_type_counts
+{
+  u32 routes;
+  u32 paths;
+  u32 imported;
+  u32 installed;
+  u32 own;
+  u32 exported;
+};
+
+/** \brief One address family.
+    @param enabled - on a peer, or there are routes
+    @param peers - configured with the family
+    @param peers_up - Established, and the family negotiated
+    @param routes, paths - learned from the peers: distinct prefixes (EVPN:
+           NLRIs), and all their paths
+    @param best - learned prefixes with a best path; EVPN: imported paths
+    @param installed - FIB entries; EVPN: MACs, flood tunnels and prefixes
+    @param own - routes we originate
+    @param evpn - L2VPN EVPN: by route type, [0] is Type 1
+    @param imported - IPv4: learned prefixes a routing table imports; IPv6:
+           best; EVPN: paths that passed the import policy
+    @param exported - different routes that at least one peer has from us
+*/
+define bgp_family_details
+{
+  u32 context;
+  vl_api_bgp_afi_safi_t family;
+  bool enabled;
+  u32 peers;
+  u32 peers_up;
+  u32 routes;
+  u32 paths;
+  u32 best;
+  u32 installed;
+  u32 own;
+  vl_api_bgp_evpn_type_counts_t evpn[5];
+  u32 imported;
+  u32 exported;
+};
+
+/* =========================================================================
+ * 1.7.0: TCP authentication
+ * ========================================================================= */
+
+enum bgp_tcp_key_alg : u8
+{
+  BGP_API_TCP_KEY_HMAC_SHA_1_96 = 0,    /* TCP-AO (RFC 5925, RFC 5926) */
+  BGP_API_TCP_KEY_AES_128_CMAC_96 = 1,  /* TCP-AO */
+  BGP_API_TCP_KEY_MD5 = 2,              /* TCP-MD5 (RFC 2385) */
+};
+
+/** \brief A key that signs the TCP segments of the session. Needs VPP 27.02:
+    earlier ones are refused. A peer has one MD5 key or any number of TCP-AO
+    keys, not both. Adding a TCP-AO key to a session that has one, and
+    deleting one of several, does not reset the session; other changes do.
+    @param send_id, recv_id - KeyIDs. Not used with MD5.
+    @param exclude_options - TCP-AO: the MAC does not cover TCP options
+    @param secret - not used to delete. The API trace records it.
+*/
+autoendian autoreply define bgp_peer_tcp_key_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add [default=true];
+  vl_api_address_t remote_addr;
+  vl_api_bgp_tcp_key_alg_t algorithm;
+  u8 send_id;
+  u8 recv_id;
+  bool exclude_options;
+  string secret[81];
+};
+
+/** \brief The keys of every peer, without their secrets */
+autoendian define bgp_peer_tcp_key_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_peer_tcp_key_details
+{
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_bgp_tcp_key_alg_t algorithm;
+  u8 send_id;
+  u8 recv_id;
+  bool exclude_options;
+};
+
+/* =========================================================================
+ * 2.1.0: state
+ * ========================================================================= */
+
+/* Which routes bgp_route_dump is about */
+enum bgp_route_view : u8
+{
+  BGP_API_ROUTES_RIB = 0,        /* every path; ours too, if IPv6 (IPv4:
+				    bgp_ipv4_prefix_dump) */
+  BGP_API_ROUTES_ADVERTISED = 1, /* what a peer has from us */
+  BGP_API_ROUTES_RECEIVED = 2,   /* what a peer sent, before the filters: IPv4
+				    and (2.6.0) IPv6, with soft
+				    reconfiguration inbound */
+};
+
+/** \brief IPv4 or IPv6 unicast routes. EVPN routes: bgp_evpn_route_dump.
+    @param afi_safi - IPv4 or IPv6 unicast
+    @param peer - 0.0.0.0: every peer. Required for ADVERTISED (an Established
+           session) and RECEIVED: no routes without
+    @param use_prefix, prefix - the prefix and more specific ones
+    @param covering - with use_prefix: the routes that cover prefix.address
+           instead (its length is not used)
+*/
+autoendian define bgp_route_dump
+{
+  u32 client_index;
+  u32 context;
+  vl_api_bgp_route_view_t view;
+  vl_api_bgp_afi_safi_t afi_safi;
+  vl_api_address_t peer;
+  bool use_prefix;
+  bool covering;
+  vl_api_prefix_t prefix;
+};
+
+/** \brief One path. ADVERTISED: only prefix, next_hop, path_id, local_pref and
+    origin are set. RECEIVED: the attributes, not the state.
+    @param local - ours; then without a peer
+    @param next_hop - IPv6 also for an IPv4 prefix (RFC 8950)
+    @param next_hop_ll - IPv6: the link-local next hop, or ::
+    @param origin - 0 IGP, 1 EGP, 2 INCOMPLETE
+    @param best - the best path of its prefix
+    @param usable - false: the next hop is not reachable, the path is damped,
+           or RPKI invalid paths are rejected
+    @param installed - in the FIB; multipath: next to the best path
+    @param stale - kept in a graceful restart; llgr_stale: RFC 9494
+    @param rpki - 1 not found, 2 valid, 3 invalid (as in a route-policy), 0:
+           not checked
+    @param age - s since it was received, or last changed by the peer
+    @param installed_for - s it has been programmed, 0: it is not
+    @param n_tables, tables - IPv4: tables whose FIB has the path; the first 8
+    @param n_rts, rts - route targets; the first 16
+    @param confed_len - leading ASNs of the path that are confederation members
+    @param reason - RIB view: why it is the best path, or not (the step of the
+           decision where it differs from the path it is compared with), or
+           why it is not used. Empty in the other views.
+*/
+define bgp_route_details
+{
+  u32 context;
+  vl_api_prefix_t prefix;
+  vl_api_address_t next_hop;
+  vl_api_ip6_address_t next_hop_ll;
+  bool local;
+  vl_api_address_t peer;
+  u32 path_id;
+  u32 local_pref;
+  u32 med;
+  u8 origin;
+  bool best;
+  bool usable;
+  bool advertised;
+  bool installed;
+  bool multipath;
+  bool stale;
+  bool llgr_stale;
+  bool damped;
+  vl_api_bgp_rpki_match_t rpki;
+  u32 age;
+  u32 installed_for;
+  u8 n_tables;
+  u32 tables[8];
+  u8 n_rts;
+  vl_api_bgp_route_target_t rts[16];
+  u8 confed_len;
+  string reason[160];
+  u32 n_as_path;
+  u32 as_path[n_as_path];
+};
+
+/** \brief Tunnels programmed for EVPN. vni 0: all
+    @param use_bd, bd_id - of a bridge domain, as bgp_evpn_route_dump */
+autoendian define bgp_evpn_tunnel_dump
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  bool use_bd;
+  u32 bd_id;
+};
+
+/** \brief One tunnel.
+    @param macs, prefix_paths - programmed over it
+    @param flood - in the flood list of the bridge domain
+    @param adopted - not created by BGP, never deleted by it
+    @param label - MPLS: the peer's label, 0: VXLAN
+    @param no_lsp - MPLS: no labelled path to the VTEP now
+*/
+define bgp_evpn_tunnel_details
+{
+  u32 context;
+  u32 vni;
+  u32 bd_id;
+  vl_api_ip4_address_t vtep;
+  vl_api_ip4_address_t local_vtep;
+  vl_api_interface_index_t sw_if_index;
+  u32 macs;
+  u32 prefix_paths;
+  bool flood;
+  bool adopted;
+  u32 label;
+  bool no_lsp;
+  u32 installed_for;
+};
+
+/** \brief MACs programmed in the L2 FIB for EVPN; as bgp_evpn_tunnel_dump */
+autoendian define bgp_evpn_mac_dump
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  bool use_bd;
+  u32 bd_id;
+};
+
+/** \brief One MAC.
+    @param bd_id - ~0: the VNI is not mapped now
+    @param on_local_es - sw_if_index is our port on its Ethernet segment, else
+           the tunnel to the VTEP
+    @param installed_for - s since it was programmed, or moved
+*/
+define bgp_evpn_mac_details
+{
+  u32 context;
+  u32 vni;
+  u32 bd_id;
+  vl_api_mac_address_t mac;
+  vl_api_ip4_address_t vtep;
+  u32 label;
+  vl_api_interface_index_t sw_if_index;
+  bool on_local_es;
+  u32 installed_for;
+};
+
+typedef bgp_evpn_next_hop
+{
+  vl_api_ip4_address_t vtep;
+  u32 label;  /* 0: VXLAN */
+};
+
+/** \brief Type 5 prefixes programmed in VRFs; as bgp_evpn_tunnel_dump, with
+    L3VNIs */
+autoendian define bgp_evpn_fib_prefix_dump
+{
+  u32 client_index;
+  u32 context;
+  u32 vni;
+  bool use_bd;
+  u32 bd_id;
+};
+
+define bgp_evpn_fib_prefix_details
+{
+  u32 context;
+  u32 l3vni;
+  u32 bd_id;            /* ~0: the VNI is not mapped now */
+  vl_api_prefix_t prefix; /* 2.6.0: IPv4 or IPv6; table_id is of its family */
+  u32 table_id;
+  bool no_lsp;
+  u32 installed_for;
+  u32 n_next_hops;
+  vl_api_bgp_evpn_next_hop_t next_hops[n_next_hops];
+};
+
+enum bgp_bfd_state : u8
+{
+  BGP_API_BFD_OFF = 0,
+  BGP_API_BFD_WAIT_UP = 1,    /* waiting for the peer */
+  BGP_API_BFD_UP = 2,
+  BGP_API_BFD_STARTING = 3,
+  BGP_API_BFD_NO_ANSWER = 4,  /* from the peer: not used */
+};
+
+/** \brief What bgp_peer_v2_details does not have. remote_addr 0.0.0.0: all. */
+autoendian define bgp_peer_stats_dump
+{
+  u32 client_index;
+  u32 context;
+  vl_api_address_t remote_addr;
+};
+
+/** \brief One peer.
+    @param ipv4_advertised, ipv6_advertised, evpn_advertised, ipv6_routes - now
+    @param ipv4_dropped, ipv6_dropped - cumulative, per
+           vl_api_bgp_drop_reason_t
+    @param remote_id - the peer's BGP identifier, 0.0.0.0: not known yet
+    @param hold_remaining, reconnect_in - s, 0: that timer is not running
+    @param peer_graceful_restart, peer_restart_time - from the peer's OPEN, so
+           not while the session is down; peer_restarts - so far
+    @param stale_ipv4, stale_evpn - routes kept in a graceful
+           restart, for stale_remaining s more
+    @param bfd_downs - times BFD closed the session
+    @param shutdown_sent, shutdown_received - RFC 9003 messages
+*/
+define bgp_peer_stats_details
+{
+  u32 context;
+  vl_api_address_t remote_addr;
+  vl_api_ip4_address_t remote_id;
+  u32 ipv4_advertised;
+  u64 ipv4_dropped[4];
+  u64 ipv6_received;
+  u64 ipv6_withdrawn;
+  u32 ipv6_routes;
+  u32 ipv6_advertised;
+  u64 ipv6_dropped[4];
+  bool cap_ipv6_unicast;
+  bool cap_as4;
+  bool cap_extended_nexthop;
+  bool cap_extended_message;
+  bool add_path_ipv4_rx;
+  bool add_path_ipv4_tx;
+  u32 hold_remaining;
+  u32 reconnect_in;
+  u32 send_queue;
+  u64 send_queue_peak;
+  vl_api_bgp_bfd_state_t bfd_state;
+  u32 bfd_downs;
+  bool peer_graceful_restart;
+  u32 peer_restart_time;
+  u32 peer_restarts;
+  bool stale_ipv4;
+  bool stale_evpn;
+  u32 stale_remaining;
+  string shutdown_sent[256];
+  string shutdown_received[256];
+  u32 evpn_advertised;
+  bool add_path_ipv6_rx; /* 2.6.0 */
+  bool add_path_ipv6_tx;
+};
+
+/** \brief Flap history (RFC 2439) */
+autoendian define bgp_dampening_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_dampening_details
+{
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  vl_api_address_t peer;
+  u32 penalty;
+  u32 flaps;
+  bool suppressed;
+  u32 reuse_in;         /* s, when suppressed */
+};
+
+/** \brief Every VRP, of the caches and configured here */
+autoendian define bgp_rpki_vrp_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_rpki_vrp_details
+{
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+  vl_api_ip4_address_t cache; /* 0.0.0.0: configured here */
+};
+
+/** \brief RPKI state (RFC 6811) that a route would have */
+autoendian define bgp_rpki_validate
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip4_prefix_t prefix;
+  u32 origin_as;
+};
+
+define bgp_rpki_validate_reply
+{
+  u32 context;
+  i32 retval;
+  vl_api_bgp_rpki_match_t state;
+};
+
+/** \brief Every IPv6 VRP in use (2.6.0), as bgp_rpki_vrp_dump */
+autoendian define bgp_rpki_vrp6_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_rpki_vrp6_details
+{
+  u32 context;
+  vl_api_ip6_prefix_t prefix;
+  u8 max_length;
+  u32 origin_as;
+  vl_api_ip4_address_t cache; /* 0.0.0.0: configured here */
+};
+
+/** \brief RPKI state (RFC 6811) that an IPv6 route would have (2.6.0) */
+autoendian define bgp_rpki_validate6
+{
+  u32 client_index;
+  u32 context;
+  vl_api_ip6_prefix_t prefix;
+  u32 origin_as;
+};
+
+define bgp_rpki_validate6_reply
+{
+  u32 context;
+  i32 retval;
+  vl_api_bgp_rpki_match_t state;
+};
+
+/** \brief Memory, and the routes refused to protect it */
+autoendian define bgp_get_memory
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief Bytes. The heaps are sampled every 5 s.
+    @param heap_size, heap_used - the BGP heap; 0 while BGP is disabled
+    @param heap_reserve - free space needed to take new routes
+    @param heap_low - refusing new IPv4 and IPv6 routes
+    @param main_heap_low - refusing new EVPN routes
+    @param ipv4_dropped, ipv6_dropped, evpn_dropped - cumulative, all peers,
+           per vl_api_bgp_drop_reason_t
+*/
+define bgp_get_memory_reply
+{
+  u32 context;
+  i32 retval;
+  u64 heap_size;
+  u64 heap_used;
+  u64 heap_free;
+  u64 heap_reserve;
+  bool heap_low;
+  u64 main_heap_free;
+  bool main_heap_low;
+  u64 ipv4_dropped[4];
+  u64 ipv6_dropped[4];
+  u64 evpn_dropped[4];
+};
+
+/** \brief Debugging: record the allocations in the BGP heap. The text is in
+    "show bgp memory trace" (cli_inband). */
+autoendian autoreply define bgp_set_memory_trace
+{
+  u32 client_index;
+  u32 context;
+  bool enable;
+};
+
+/* =========================================================================
+ * 2.6.0: peer groups and dynamic neighbors (bgp_peer_group.c)
+ * ========================================================================= */
+
+/** \brief Add (or change, while it has no members) or delete a peer group.
+    @param options - "bgp peer add" options without the address:
+                     "remote-as 65010 mode passive"; remote-as is required */
+autoendian autoreply define bgp_peer_group_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  string options[256];
+};
+
+/** \brief A per-peer setting for the group and, at once, every member: a
+    "bgp peer" command without "bgp peer" and the address, for example
+    "route-reflector-client on" or "filter route-policy in LEAF-IN". is_add 0
+    takes it out of the group; the members keep it. */
+autoendian autoreply define bgp_peer_group_setting
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  string setting[256];
+};
+
+/** \brief Add a peer as a member of a group, or delete a member peer */
+autoendian autoreply define bgp_peer_group_member_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  string name[64];
+  vl_api_address_t remote_addr;
+};
+
+autoendian define bgp_peer_group_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** settings: one per line */
+define bgp_peer_group_details
+{
+  u32 context;
+  string name[64];
+  string options[256];
+  u32 n_members;
+  u32 n_dynamic;
+  string settings[1024];
+};
+
+/** \brief Dynamic neighbors: a connection from an address in the prefix, not
+    a peer, makes a passive member of the group; it is deleted when its
+    session ends.
+    @param limit - dynamic members of the group at most, 0: no limit */
+autoendian autoreply define bgp_listen_range_add_del
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_prefix_t prefix;
+  string peer_group[64];
+  u32 limit;
+};
+
+autoendian define bgp_listen_range_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_listen_range_details
+{
+  u32 context;
+  vl_api_prefix_t prefix;
+  string peer_group[64];
+  u32 limit;
+  u32 refused;
+};

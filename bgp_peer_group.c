@@ -1,0 +1,550 @@
+/* Peer groups and dynamic neighbors.
+ *
+ * A peer group is a named template: the options of "bgp peer add" (without
+ * the address) and per-peer settings, each written as a "bgp peer" command
+ * without "bgp peer" and the address:
+ *
+ *   bgp peer-group LEAVES remote-as 65010 mode passive
+ *   bgp peer-group LEAVES config route-reflector-client on
+ *   bgp peer-group LEAVES config filter route-policy in LEAF-IN
+ *   bgp peer-group LEAVES member 10.0.0.2
+ *   bgp listen range 10.1.0.0/16 peer-group LEAVES limit 100
+ *
+ * A member is an ordinary peer: "bgp peer add remote <addr> <options>", then
+ * "bgp peer <verb> <addr> <rest>" for each setting. A setting added to the
+ * group goes to every member at once. A member can still have settings of its
+ * own; a later group setting of the same kind replaces them.
+ *
+ * Dynamic neighbors: a connection from an address that is not a peer, in a
+ * listen range, makes a passive member of the range's group (bgp_accept_evt).
+ * It is deleted, routes and all, when its session ends (bgp_peer_group_tick).
+ */
+#include <bgp_evpn/bgp.h>
+
+extern vlib_node_registration_t bgp_process_node;
+
+static bgp_peer_group_t *
+bgp_peer_group_get (u8 *name)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_group_t *g;
+
+  vec_foreach (g, bm->peer_groups)
+    if (vec_len (g->name) == vec_len (name) &&
+	!memcmp (g->name, name, vec_len (name)))
+      return g;
+  return 0;
+}
+
+#define BGP_GET_GROUP(g, name)                                                \
+  bgp_peer_group_t *g = bgp_peer_group_get (name);                           \
+  if (!g)                                                                     \
+    return clib_error_return (0, "no such peer group: %v", name)
+
+/* Deletes a peer; nothing to report if it fails */
+static void
+bgp_peer_group_drop (ip46_address_t *addr)
+{
+  clib_error_t *err = bgp_ctl_peer_delete (addr);
+  clib_error_free (err);
+}
+
+/* Runs one CLI line; the error, if any, with the line */
+static clib_error_t *
+bgp_peer_group_run (u8 *line)
+{
+  unformat_input_t in;
+  u8 *out = 0;
+  clib_error_t *err = 0;
+  int rv;
+
+  vec_add1 (line, 0);
+  unformat_init_string (&in, (char *) line, vec_len (line) - 1);
+  rv = vlib_cli_input (vlib_get_main (), &in, bgp_cli_capture, (uword) &out);
+  unformat_free (&in);
+  if (rv)
+    err = clib_error_return (0, "'%s': %v", line, out);
+  vec_free (out);
+  vec_free (line);
+  return err;
+}
+
+/* "bgp peer <verb> <addr> <rest>" for the setting "<verb> <rest>" */
+static clib_error_t *
+bgp_peer_group_apply_line (u8 *setting, ip46_address_t *addr)
+{
+  u8 *sp = memchr (setting, ' ', vec_len (setting));
+  u32 n = sp ? sp - setting : vec_len (setting);
+
+  return bgp_peer_group_run (
+    format (0, "bgp peer %.*s %U%.*s", n, setting, format_bgp_addr, addr,
+	    vec_len (setting) - n, setting + n));
+}
+
+u32
+bgp_peer_group_members (bgp_peer_group_t *g, u8 dynamic_only)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_config_t *p;
+  u32 n = 0, gi = g - bm->peer_groups + 1;
+
+  vec_foreach (p, bm->peers)
+    n += p->group == gi && (!dynamic_only || p->dynamic);
+  return n;
+}
+
+/* The group's settings for a member; on a failure the member goes */
+static clib_error_t *
+bgp_peer_group_apply (bgp_peer_group_t *g, ip46_address_t *addr)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  u32 gi = g - bm->peer_groups + 1, i;
+  clib_error_t *err;
+
+  /* a setting may change the group vector (it does not now): by index */
+  for (i = 0; i < vec_len (bm->peer_groups[gi - 1].settings); i++)
+    if ((err = bgp_peer_group_apply_line (bm->peer_groups[gi - 1].settings[i],
+					  addr)))
+      {
+	bgp_peer_group_drop (addr);
+	return err;
+      }
+  return 0;
+}
+
+/* A new member: the peer is made and every setting applied, or nothing is.
+ * A dynamic neighbor is made in bgp_accept_evt, an RPC: CLI commands need a
+ * process, so its settings follow at once in bgp-process
+ * (bgp_peer_group_tick) */
+static clib_error_t *
+bgp_peer_group_join (bgp_peer_group_t *g, ip46_address_t *addr, u8 dynamic)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  u32 gi = g - bm->peer_groups + 1;
+  bgp_ctl_peer_t a;
+  unformat_input_t in;
+  clib_error_t *err;
+
+  unformat_init_vector (&in, format (0, "%v remote %U%s", g->options,
+				     format_bgp_addr, addr,
+				     dynamic ? " mode passive" : ""));
+  err = bgp_peer_add_unformat (&in, &a);
+  unformat_free (&in);
+  if (err || (err = bgp_ctl_peer_add (&a)))
+    return err;
+  bgp_peer_lookup (addr)->group = gi;
+  if (dynamic)
+    {
+      /* passive: the session is the connection being accepted */
+      bgp_peer_config_t *p = bgp_peer_lookup (addr);
+      p->dynamic = 1;
+      p->enabled = 1;
+      vec_add1 (bm->peer_group_pending, *addr);
+      vlib_process_signal_event_mt (vlib_get_main (), bgp_process_node.index,
+				    0, 0);
+      return 0;
+    }
+  if ((err = bgp_peer_group_apply (g, addr)))
+    return err;
+  /* Started now, like "bgp peer enable"; with BGP disabled, by it later */
+  if (bgp_is_enabled () && (err = bgp_ctl_peer_enable (addr, 1)))
+    {
+      bgp_peer_group_drop (addr);
+      return err;
+    }
+  return 0;
+}
+
+clib_error_t *
+bgp_ctl_peer_group_add_del (u8 *name, u8 *options, u8 is_add)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_group_t *g = bgp_peer_group_get (name);
+  bgp_listen_range_t *r;
+  u8 **l;
+
+  if (!vec_len (name))
+    return clib_error_return (0, "peer group name required");
+  if (!is_add)
+    {
+      if (!g)
+	return clib_error_return (0, "no such peer group: %v", name);
+      if (bgp_peer_group_members (g, 0))
+	return clib_error_return (0, "peer group %v has members", name);
+      vec_foreach (r, bm->listen_ranges)
+	if (r->group == g - bm->peer_groups + 1)
+	  return clib_error_return (0, "a listen range uses peer group %v",
+				    name);
+      bgp_main_thread_lock ();
+      vec_free (g->name);
+      vec_free (g->options);
+      vec_foreach (l, g->settings)
+	vec_free (*l);
+      vec_free (g->settings);
+      /* Members and ranges hold index + 1: renumber the ones after it */
+      u32 gi = g - bm->peer_groups + 1;
+      bgp_peer_config_t *p;
+      vec_foreach (p, bm->peers)
+	p->group -= p->group > gi;
+      vec_foreach (r, bm->listen_ranges)
+	r->group -= r->group > gi;
+      vec_delete (bm->peer_groups, 1, gi - 1);
+      bgp_main_thread_unlock ();
+      return 0;
+    }
+  if (!options || !vec_len (options))
+    return clib_error_return (0, "remote-as required");
+  if (g && bgp_peer_group_members (g, 0))
+    return clib_error_return (0, "peer group %v has members: its 'bgp peer "
+				 "add' options cannot change", name);
+  bgp_main_thread_lock ();
+  if (!g)
+    {
+      vec_add2 (bm->peer_groups, g, 1);
+      g->name = vec_dup (name);
+    }
+  vec_free (g->options);
+  g->options = vec_dup (options);
+  bgp_main_thread_unlock ();
+  return 0;
+}
+
+/* A setting for the group and all its members ("route-reflector-client on");
+ * is_add 0 takes it out of the group, the members keep it */
+clib_error_t *
+bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  BGP_GET_GROUP (g, name);
+  u32 gi = g - bm->peer_groups + 1, i;
+  clib_error_t *err = 0;
+  bgp_peer_config_t *p;
+  ip46_address_t *addrs = 0, *a;
+
+  if (!vec_len (setting))
+    return clib_error_return (0, "setting required");
+  vec_foreach_index (i, g->settings)
+    if (vec_len (g->settings[i]) == vec_len (setting) &&
+	!memcmp (g->settings[i], setting, vec_len (setting)))
+      break;
+  if (!is_add)
+    {
+      if (i == vec_len (g->settings))
+	return clib_error_return (0, "peer group %v has no setting '%v'",
+				  name, setting);
+      vec_free (g->settings[i]);
+      vec_delete (g->settings, 1, i);
+      return 0;
+    }
+  if (i < vec_len (g->settings))
+    return 0;
+  /* Members first: a setting that a member refuses is not kept */
+  vec_foreach (p, bm->peers)
+    if (p->group == gi)
+      vec_add1 (addrs, p->remote_addr);
+  vec_foreach (a, addrs)
+    if ((err = bgp_peer_group_apply_line (setting, a)))
+      break;
+  vec_free (addrs);
+  if (err)
+    return err;
+  g = vec_elt_at_index (bm->peer_groups, gi - 1);
+  vec_add1 (g->settings, vec_dup (setting));
+  return 0;
+}
+
+clib_error_t *
+bgp_ctl_peer_group_member (u8 *name, ip46_address_t *addr, u8 is_add)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  BGP_GET_GROUP (g, name);
+  bgp_peer_config_t *p = bgp_peer_lookup (addr);
+
+  if (!is_add)
+    {
+      if (!p || p->group != g - bm->peer_groups + 1)
+	return clib_error_return (0, "%U is not a member of peer group %v",
+				  format_bgp_addr, addr, name);
+      return bgp_ctl_peer_delete (addr);
+    }
+  if (p)
+    return clib_error_return (0, "peer %U already exists", format_bgp_addr,
+			      addr);
+  return bgp_peer_group_join (g, addr, 0);
+}
+
+/* ---- dynamic neighbors -------------------------------------------------- */
+
+static u8
+bgp_listen_range_has (bgp_listen_range_t *r, ip46_address_t *a)
+{
+  ip46_address_t m = *a;
+
+  if (r->is_ip6 == ip46_address_is_ip4 (a))
+    return 0;
+  if (r->is_ip6)
+    ip6_address_mask (&m.ip6, &ip6_main.fib_masks[r->len]);
+  else
+    m.ip4.as_u32 &= ip4_main.fib_masks[r->len];
+  return ip46_address_cmp (&m, &r->prefix) == 0;
+}
+
+clib_error_t *
+bgp_ctl_listen_range (ip46_address_t *prefix, u8 len, u8 is_ip6, u8 *group,
+		      u32 limit, u8 is_add)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_listen_range_t *r, n = { .prefix = *prefix, .len = len,
+			       .is_ip6 = is_ip6, .limit = limit };
+
+  if (len > (is_ip6 ? 128 : 32))
+    return clib_error_return (0, "prefix length must be 0-%u",
+			      is_ip6 ? 128 : 32);
+  if (is_ip6)
+    ip6_address_mask (&n.prefix.ip6, &ip6_main.fib_masks[len]);
+  else
+    ip46_address_set_ip4 (&n.prefix, &(ip4_address_t){
+			    .as_u32 = prefix->ip4.as_u32 &
+				      ip4_main.fib_masks[len] });
+  vec_foreach (r, bm->listen_ranges)
+    if (r->len == len && r->is_ip6 == is_ip6 &&
+	!ip46_address_cmp (&r->prefix, &n.prefix))
+      break;
+  if (!is_add)
+    {
+      if (r == vec_end (bm->listen_ranges))
+	return clib_error_return (0, "no such listen range");
+      /* Its dynamic neighbors stay until their sessions end */
+      bgp_main_thread_lock ();
+      vec_delete (bm->listen_ranges, 1, r - bm->listen_ranges);
+      bgp_main_thread_unlock ();
+      return 0;
+    }
+  {
+    BGP_GET_GROUP (g, group);
+    n.group = g - bm->peer_groups + 1;
+  }
+  bgp_main_thread_lock ();
+  if (r != vec_end (bm->listen_ranges))
+    {
+      n.refused = r->refused;
+      *r = n;
+    }
+  else
+    vec_add1 (bm->listen_ranges, n);
+  bgp_main_thread_unlock ();
+  return 0;
+}
+
+/* The most specific listen range with the address, or 0. Also on a worker
+ * (bgp_accept_refused): the ranges only change under the worker barrier. */
+bgp_listen_range_t *
+bgp_listen_range_find (ip46_address_t *addr)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_listen_range_t *r, *best = 0;
+
+  vec_foreach (r, bm->listen_ranges)
+    if (bgp_listen_range_has (r, addr) && (!best || r->len > best->len))
+      best = r;
+  return best;
+}
+
+/* bgp_accept_evt: a connection from an address that is not a peer. A peer of
+ * the most specific listen range's group, or 0 and why not. */
+bgp_peer_config_t *
+bgp_peer_dynamic_accept (ip46_address_t *addr, const char **why)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_listen_range_t *best = bgp_listen_range_find (addr);
+  bgp_peer_group_t *g;
+  clib_error_t *err;
+
+  if (!best)
+    return 0;
+  g = vec_elt_at_index (bm->peer_groups, best->group - 1);
+  if (best->limit && bgp_peer_group_members (g, 1) >= best->limit)
+    {
+      best->refused++;
+      *why = "dynamic neighbor limit reached";
+      return 0;
+    }
+  if ((err = bgp_peer_group_join (g, addr, 1)))
+    {
+      vlib_log_err (bm->log_class, "dynamic neighbor %U: %U", format_bgp_addr,
+		    addr, format_clib_error, err);
+      clib_error_free (err);
+      best->refused++;
+      *why = "dynamic neighbor: peer group settings failed";
+      return 0;
+    }
+  vlib_log_notice (bm->log_class, "dynamic neighbor %U (peer group %v)",
+		   format_bgp_addr, addr, g->name);
+  return bgp_peer_lookup (addr);
+}
+
+/* bgp-process, on its wake-up: new dynamic neighbors get their group's
+ * settings (CLI commands, which need a process) */
+void
+bgp_peer_group_pending (void)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_config_t *p;
+  ip46_address_t *a;
+
+  vec_foreach (a, bm->peer_group_pending)
+    {
+      clib_error_t *err;
+
+      p = bgp_peer_lookup (a);
+      if (!p || !p->group || !p->dynamic)
+	continue;
+      if ((err = bgp_peer_group_apply (
+	     vec_elt_at_index (bm->peer_groups, p->group - 1), a)))
+	{
+	  vlib_log_err (bm->log_class, "dynamic neighbor %U removed: %U",
+			format_bgp_addr, a, format_clib_error, err);
+	  clib_error_free (err);
+	}
+    }
+  vec_reset_length (bm->peer_group_pending);
+}
+
+/* Once a second: a dynamic neighbor without a session in progress goes */
+void
+bgp_peer_group_tick (void)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_config_t *p;
+  ip46_address_t *gone = 0, *a;
+
+  vec_foreach (p, bm->peers)
+    {
+      bgp_session_t *s;
+
+      if (!p->dynamic)
+	continue;
+      s = bgp_session_find_by_peer (&p->remote_addr);
+      if (!s || s->state == BGP_STATE_IDLE ||
+	  (s->state == BGP_STATE_ACTIVE &&
+	   s->vpp_session_handle == SESSION_INVALID_HANDLE))
+	vec_add1 (gone, p->remote_addr);
+    }
+  vec_foreach (a, gone)
+    {
+      vlib_log_notice (bm->log_class, "dynamic neighbor %U: session ended, "
+				       "removed", format_bgp_addr, a);
+      bgp_peer_group_drop (a);
+    }
+  vec_free (gone);
+}
+
+/* ---- CLI ----------------------------------------------------------------- */
+
+BGP_CLI (bgp_peer_group_command, "bgp peer-group",
+	 "bgp peer-group <name> remote-as <asn> [<bgp peer add options>] | "
+	 "<name> config|unconfig <setting> | <name> member <addr> [del] | "
+	 "<name> del")
+{
+  u8 *name = 0, *rest = 0;
+  ip46_address_t addr = {};
+  clib_error_t *err = 0;
+  u8 del = 0;
+
+  if (!unformat (input, "%v", &name))
+    return clib_error_return (0, "peer group name required");
+  if (unformat (input, "del") &&
+      unformat_check_input (input) == UNFORMAT_END_OF_INPUT)
+    err = bgp_ctl_peer_group_add_del (name, 0, 0);
+  else if (unformat (input, "member %U", unformat_bgp_addr, &addr))
+    {
+      del = unformat (input, "del");
+      err = unformat_check_input (input) != UNFORMAT_END_OF_INPUT ?
+	      bgp_cli_unknown (input) :
+	      bgp_ctl_peer_group_member (name, &addr, !del);
+    }
+  else if (unformat (input, "config %U", unformat_line, &rest))
+    err = bgp_ctl_peer_group_setting (name, rest, 1);
+  else if (unformat (input, "unconfig %U", unformat_line, &rest))
+    err = bgp_ctl_peer_group_setting (name, rest, 0);
+  else if (unformat (input, "%U", unformat_line, &rest))
+    err = bgp_ctl_peer_group_add_del (name, rest, 1);
+  else
+    err = clib_error_return (0, "remote-as required");
+  vec_free (name);
+  vec_free (rest);
+  return err;
+}
+
+BGP_CLI (bgp_listen_range_command, "bgp listen range",
+	 "bgp listen range <prefix> peer-group <name> [limit <n>] [del]")
+{
+  ip46_address_t pfx = {};
+  u8 *name = 0, del = 0, is_ip6 = 0;
+  u32 len = 0, limit = 0;
+  clib_error_t *err;
+
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (input, "%U/%u", unformat_ip4_address, &pfx.ip4, &len))
+	is_ip6 = 0;
+      else if (unformat (input, "%U/%u", unformat_ip6_address, &pfx.ip6, &len))
+	is_ip6 = 1;
+      else if (unformat (input, "peer-group %v", &name))
+	;
+      else if (unformat (input, "limit %u", &limit))
+	;
+      else if (unformat (input, "del"))
+	del = 1;
+      else
+	{
+	  vec_free (name);
+	  return bgp_cli_unknown (input);
+	}
+    }
+  if (!del && !name)
+    return clib_error_return (0, "peer-group required");
+  err = bgp_ctl_listen_range (&pfx, len > 255 ? 255 : len, is_ip6, name, limit,
+			      !del);
+  vec_free (name);
+  return err;
+}
+
+BGP_CLI (show_bgp_peer_groups_command, "show bgp peer-groups",
+	 "show bgp peer-groups")
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_group_t *g;
+  bgp_listen_range_t *r;
+  bgp_peer_config_t *p;
+  u8 **l;
+
+  if (!vec_len (bm->peer_groups))
+    vlib_cli_output (vm, "No peer groups.");
+  vec_foreach (g, bm->peer_groups)
+    {
+      u32 gi = g - bm->peer_groups + 1;
+
+      vlib_cli_output (vm, "Peer group %v: %u member(s), %u dynamic", g->name,
+		       bgp_peer_group_members (g, 0),
+		       bgp_peer_group_members (g, 1));
+      vlib_cli_output (vm, "  Options: %v", g->options);
+      vec_foreach (l, g->settings)
+	vlib_cli_output (vm, "  Setting: %v", *l);
+      vec_foreach (p, bm->peers)
+	if (p->group == gi)
+	  vlib_cli_output (vm, "  Member: %U%s", format_bgp_addr,
+			   &p->remote_addr, p->dynamic ? " (dynamic)" : "");
+    }
+  if (vec_len (bm->listen_ranges))
+    vlib_cli_output (vm, "\nListen ranges:");
+  vec_foreach (r, bm->listen_ranges)
+    {
+      u8 *lim = r->limit ? format (0, "%u", r->limit) : format (0, "none");
+      vlib_cli_output (vm, "  %U/%u  peer group %v  limit %v  refused %u",
+		       format_ip46_address, &r->prefix, IP46_TYPE_ANY, r->len,
+		       bm->peer_groups[r->group - 1].name, lim, r->refused);
+      vec_free (lim);
+    }
+  return 0;
+}

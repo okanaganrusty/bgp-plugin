@@ -1,0 +1,56 @@
+From 7dd885f0a07982acf339e5e391bd15ff8418ae9d Mon Sep 17 00:00:00 2001
+From: Russell McConnachie
+Date: Fri, 18 Dec 2026 18:44:25 -0700
+Subject: [PATCH] bfd: export the session API for other plugins
+
+The BGP plugin runs BFD for its peers (RFC 5882): it adds and deletes BFD
+sessions and reads their state. BFD moved from vnet to a plugin in VPP
+27.02, and plugins are built with hidden symbol visibility, so
+vlib_get_plugin_symbol () does not find its functions. Export
+bfd_udp_add_session, bfd_udp_del_session and bfd_main.
+
+Without it the bgp plugin builds and loads, but refuses BFD. Not needed on
+VPP 26.10, where BFD is in libvnet.
+---
+ src/plugins/bfd/bfd_api.h  | 4 ++--
+ src/plugins/bfd/bfd_main.h | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/plugins/bfd/bfd_api.h b/src/plugins/bfd/bfd_api.h
+index d51bbdbdd..631c491c9 100644
+--- a/src/plugins/bfd/bfd_api.h
++++ b/src/plugins/bfd/bfd_api.h
+@@ -28,7 +28,7 @@ typedef enum
+ /**
+  * @brief create a new bfd session
+  */
+-vnet_api_error_t bfd_udp_add_session (bool multihop, u32 sw_if_index,
++__clib_export vnet_api_error_t bfd_udp_add_session (bool multihop, u32 sw_if_index,
+ 				      const ip46_address_t *local_addr,
+ 				      const ip46_address_t *peer_addr,
+ 				      u32 desired_min_tx_usec,
+@@ -60,7 +60,7 @@ vnet_api_error_t bfd_udp_mod_session (bool multihop, u32 sw_if_index,
+ /**
+  * @brief delete existing session
+  */
+-vnet_api_error_t bfd_udp_del_session (bool multihop, u32 sw_if_index,
++__clib_export vnet_api_error_t bfd_udp_del_session (bool multihop, u32 sw_if_index,
+ 				      const ip46_address_t *local_addr,
+ 				      const ip46_address_t *peer_addr);
+ 
+diff --git a/src/plugins/bfd/bfd_main.h b/src/plugins/bfd/bfd_main.h
+index 0981dba84..54c1e5b89 100644
+--- a/src/plugins/bfd/bfd_main.h
++++ b/src/plugins/bfd/bfd_main.h
+@@ -326,7 +326,7 @@ typedef struct
+   vlib_combined_counter_main_t tx_echo_counter;
+ } bfd_main_t;
+ 
+-extern bfd_main_t bfd_main;
++__clib_export extern bfd_main_t bfd_main;
+ 
+ /** current key in use, NULL if none */
+ static_always_inline bfd_auth_key_t *
+-- 
+2.54.0 (Apple Git-157)
+

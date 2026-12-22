@@ -1,0 +1,50 @@
+From 9715860dc614080b1569b8ef71d6bf13da85cb30 Mon Sep 17 00:00:00 2001
+From: Russell McConnachie
+Date: Wed, 16 Dec 2026 14:04:58 -0700
+Subject: [PATCH] l2: export the L2FIB entry API for out-of-tree plugins
+
+The BGP EVPN plugin programs remote MACs into the L2FIB and reads the MAC
+table: export l2fib_main, l2fib_add_entry and l2fib_del_entry.
+
+A no-op on VPP 26.10, where libvnet exports every symbol. Needed from
+"vnet: use hidden visibility with explicit exports" (9c6b61f4b, VPP
+27.02) on: without it the bgp plugin fails VPP's check-vnet-exports
+build step and would not load.
+---
+ src/vnet/l2/l2_fib.h | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/src/vnet/l2/l2_fib.h b/src/vnet/l2/l2_fib.h
+index e66063512..cb087c9de 100644
+--- a/src/vnet/l2/l2_fib.h
++++ b/src/vnet/l2/l2_fib.h
+@@ -58,7 +58,7 @@ typedef struct
+   vnet_main_t *vnet_main;
+ } l2fib_main_t;
+ 
+-extern l2fib_main_t l2fib_main;
++__clib_export extern l2fib_main_t l2fib_main;
+ 
+ /*
+  * The L2fib key is the mac address and bridge domain ID
+@@ -413,7 +413,7 @@ void l2fib_clear_table (void);
+ 
+ void l2fib_table_init (void);
+ 
+-void
++__clib_export void
+ l2fib_add_entry (const u8 * mac,
+ 		 u32 bd_index,
+ 		 u32 sw_if_index, l2fib_entry_result_flags_t flags);
+@@ -426,7 +426,7 @@ l2fib_add_filter_entry (const u8 * mac, u32 bd_index)
+ 		    L2FIB_ENTRY_RESULT_FLAG_STATIC));
+ }
+ 
+-u32 l2fib_del_entry (const u8 * mac, u32 bd_index, u32 sw_if_index);
++__clib_export u32 l2fib_del_entry (const u8 * mac, u32 bd_index, u32 sw_if_index);
+ 
+ void l2fib_start_ager_scan (vlib_main_t * vm);
+ 
+-- 
+2.54.0 (Apple Git-157)
+
