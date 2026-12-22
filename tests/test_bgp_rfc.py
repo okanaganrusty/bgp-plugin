@@ -1024,6 +1024,7 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         up = msgs(type="up", peer=b.ip)[0]
         self.assertEqual((up["peer_as"], up["opens"], up["local"]),
                          (65002, [1, 1], self.VPP_IP))
+        self.assertEqual(up["peer_id"], self.PEERS["b"][2], "the peer's BGP ID")
         rm = [m for m in msgs(type="rm", peer=b.ip, post_policy=True)
               if "100.99.1.0/24" in m["prefixes"]]
         self.assertTrue(rm, "table dump without b's route")

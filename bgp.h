@@ -529,6 +529,11 @@ typedef struct
 
   /* BMP station (bgp_bmp.c) */
   u32 bmp_msgs[8]; /* sent, by message type */
+  /* The table dump, while it runs: sessions (indices) still in it, the
+   * table it is at, and the next pool index there */
+  u32 *bmp_dump;
+  u8 bmp_dump_table;
+  u32 bmp_dump_next;
 } bgp_tcpc_t;
 
 /* Route flap damping (bgp_damp.c): one (peer, prefix) */
@@ -1146,6 +1151,8 @@ typedef struct
   ip4_address_t gw;      /* Type 5 gateway IP (overlay index; unused) */
   u8 stale;              /* Awaiting an Enhanced Route Refresh */
   bgp_ext_community_t *rts; /* Route targets */
+  u8 *nlri;              /* as received, without the path ID (for BMP) */
+  u32 attrs;             /* bgp_evpn_rib.attrs index + 1, 0: none */
   f64 timestamp;         /* when received, or last changed by the peer */
 
   /* Index chains: entries sharing (vni, mac) or (vni, vtep). ~0 ends. */
@@ -1153,6 +1160,16 @@ typedef struct
   /* Type 2 with an L3VNI: entries sharing (L3VNI, IP), the host routes */
   u32 next_same_host;
 } bgp_evpn_rib_entry_t;
+
+/* The path attributes of EVPN routes as received, one copy for all routes
+ * that have the same (for BMP). MP_REACH_NLRI is the last one and ends where
+ * its NLRI goes: up to there it is the same for all routes of a VTEP. */
+typedef struct
+{
+  u8 *data;       /* the attributes, then 1 if AS_PATH has 4-octet ASNs */
+  u32 mp_len_off; /* where the (2-octet) length of MP_REACH_NLRI is */
+  u32 refs;
+} bgp_evpn_attrs_t;
 
 typedef struct
 {
@@ -1165,6 +1182,8 @@ typedef struct
   mhash_t by_prefix;             /* {vni, prefix, len} -> first Type 5 */
   mhash_t by_host;               /* {L3VNI, IP, 32|128} -> first Type 2 */
   mhash_t by_esi;                /* esi[10] -> first Type 1 or 4 entry */
+  bgp_evpn_attrs_t *attrs;       /* pool */
+  uword *attrs_by_data;          /* bgp_evpn_attrs_t.data -> index */
   u8 initialized;
 } bgp_evpn_rib_t;
 
@@ -1958,6 +1977,7 @@ void bgp_bmp_peer_down (bgp_session_t *s);
 void bgp_bmp_notification (bgp_session_t *s, u8 *pdu, u32 len, u8 tx);
 void bgp_bmp_route_monitor (bgp_session_t *s, u8 *pdu, u32 len);
 void bgp_bmp_down (bgp_tcpc_t *c);
+void bgp_bmp_tx (bgp_tcpc_t *c);
 void bgp_bmp_rx (bgp_tcpc_t *c);
 int bgp_damp_event (bgp_session_t *s, ip4_address_t *p, u8 len, u32 penalty);
 f64 bgp_damp_decay (bgp_damp_t *d, f64 now);
@@ -2130,6 +2150,8 @@ bgp_evpn_path_t *bgp_evpn_route_lookup (bgp_evpn_route_filter_t *f);
 /* bgp_evpn_rib.c - EVPN Adj-RIB-In */
 void bgp_evpn_rib_init (void);
 void bgp_evpn_rib_reset (void);
+u32 bgp_evpn_attrs_get (u8 *attrs, u32 len, u8 as4);
+void bgp_evpn_attrs_put (u32 ref);
 int bgp_evpn_rib_update (bgp_evpn_rib_entry_t *route);
 void bgp_evpn_rib_withdraw (bgp_evpn_rib_key_t *key);
 void bgp_evpn_rib_peer_down (ip46_address_t *peer);

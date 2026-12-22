@@ -1926,6 +1926,8 @@ typedef struct
   u32 label;     /* Type 2 Label1 (raw 24 bits) */
   u32 label2;    /* Type 2 Label2, if has_label2 */
   u8 has_label2;
+  u8 *nlri;      /* in the UPDATE, without the path ID */
+  u32 nlri_len;
 } bgp_evpn_parsed_t;
 
 /* Parse one EVPN NLRI list (MP_REACH or MP_UNREACH). Every length is checked
@@ -1959,6 +1961,8 @@ bgp_evpn_parse_nlri_list (bgp_session_t *session, u8 *p, u32 len,
 	return -1;
       u8 *b = p + off;
       off += rlen;
+      r.nlri = b - 2;
+      r.nlri_len = 2 + rlen;
 
       if (type == BGP_EVPN_MAC_IP_ADVERTISEMENT)
 	{
@@ -2318,6 +2322,8 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
    * attributes they need (RTs, PMSI) may come after MP_REACH_NLRI. */
   bgp_evpn_parsed_t *evpn_reach = NULL;
   bgp_evpn_parsed_t *evpn_unreach = NULL;
+  u8 *attrs_start = data + offset;
+  u32 evpn_attrs = 0; /* bgp_evpn_attrs_get */
   ip4_address_t evpn_nh = { 0 };
   u32 *confed = 0; /* AS_CONFED_SEQUENCE members (RFC 5065) */
   u8 confed_len = 0;
@@ -2927,6 +2933,9 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
     bgp_ext_community_t *ec;
     u8 encaps = 0;
 
+    if (vec_len (evpn_reach))
+      evpn_attrs = bgp_evpn_attrs_get (
+	attrs_start, data + attr_end - attrs_start, session->as4);
     vec_foreach (ec, recv_rts)
       if (ec->type == 0x03 && ec->subtype == BGP_EVPN_EXT_COM_ENCAP)
 	encaps |=
@@ -2937,6 +2946,8 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
       {
 	bgp_evpn_rib_entry_t *e = &r->e;
 	e->rts = vec_dup (recv_rts);
+	vec_add (e->nlri, r->nlri, r->nlri_len);
+	e->attrs = evpn_attrs;
 	e->label = r->label;
 	e->encaps = encaps;
 	if (e->key.route_type == BGP_EVPN_MAC_IP_ADVERTISEMENT)
@@ -2985,7 +2996,7 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 		       e->key.route_type, format_bgp_addr,
 		       &session->remote_addr, e->key.path_id, e->vni,
 		       format_ip4_address, &e->vtep);
-	/* Takes e->rts unless a limit refused the route (then counted as
+	/* Takes e->rts and e->nlri unless a limit refused the route (counted as
 	 * dropped and freed below). */
 	if (bgp_evpn_rib_update (e) == BGP_DROP_PEER_LIMIT + 1)
 	  {
@@ -3209,8 +3220,13 @@ done:
   {
     bgp_evpn_parsed_t *r;
     vec_foreach (r, evpn_reach)
-      vec_free (r->e.rts); /* only set if not handed to the RIB */
+      {
+	/* only set if not handed to the RIB */
+	vec_free (r->e.rts);
+	vec_free (r->e.nlri);
+      }
   }
+  bgp_evpn_attrs_put (evpn_attrs);
   vec_free (evpn_reach);
   vec_free (evpn_unreach);
   vec_free (recv_rts);

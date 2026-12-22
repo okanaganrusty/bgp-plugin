@@ -250,6 +250,7 @@ bgp_evpn_rib_init (void)
   mhash_init (&rib->by_prefix, sizeof (uword), sizeof (bgp_evpn_l2_key_t));
   mhash_init (&rib->by_host, sizeof (uword), sizeof (bgp_evpn_l2_key_t));
   mhash_init (&rib->by_esi, sizeof (uword), BGP_EVPN_RIB_ESI_KEY_BYTES);
+  rib->attrs_by_data = hash_create_vec (0, sizeof (u8), sizeof (uword));
   rib->initialized = 1;
 }
 
@@ -260,12 +261,20 @@ bgp_evpn_rib_reset (void)
 {
   bgp_evpn_rib_t *rib = &bgp_get_main ()->evpn_rib;
   bgp_evpn_rib_entry_t *e;
+  bgp_evpn_attrs_t *a;
 
   if (!rib->initialized)
     return;
   pool_foreach (e, rib->entries)
-    vec_free (e->rts);
+    {
+      vec_free (e->rts);
+      vec_free (e->nlri);
+    }
   pool_free (rib->entries);
+  hash_free (rib->attrs_by_data);
+  pool_foreach (a, rib->attrs)
+    vec_free (a->data);
+  pool_free (rib->attrs);
   bgp_mhash_free (&rib->by_key);
   bgp_mhash_free (&rib->by_mac);
   bgp_mhash_free (&rib->by_imet);
@@ -273,6 +282,77 @@ bgp_evpn_rib_reset (void)
   bgp_mhash_free (&rib->by_host);
   bgp_mhash_free (&rib->by_esi);
   clib_memset (rib, 0, sizeof (*rib));
+}
+
+/* The path attributes of an UPDATE with EVPN routes, to keep with them:
+ * returns a reference (index + 1), which bgp_evpn_attrs_put gives back; 0
+ * without an MP_REACH_NLRI. The caller has checked the lengths. */
+u32
+bgp_evpn_attrs_get (u8 *attrs, u32 len, u8 as4)
+{
+  bgp_evpn_rib_t *rib = &bgp_get_main ()->evpn_rib;
+  bgp_evpn_attrs_t *a;
+  u8 *data = 0, *mp = 0;
+  u32 off, h, vlen, mp_len_off;
+  uword *p;
+
+  for (off = 0; off < len; off += h + vlen)
+    {
+      u8 *at = attrs + off;
+      u8 ext = at[0] & BGP_ATTR_FLAG_EXTENDED;
+      h = ext ? 4 : 3;
+      vlen = ext ? clib_net_to_host_u16 (*(u16 *) (at + 2)) : at[2];
+      if (at[1] == BGP_ATTR_MP_REACH_NLRI)
+	mp = at + h;
+      else if (at[1] != BGP_ATTR_MP_UNREACH_NLRI)
+	vec_add (data, at, h + vlen);
+    }
+  if (!mp)
+    {
+      vec_free (data);
+      return 0;
+    }
+  {
+    u8 mh[4] = { BGP_ATTR_FLAG_OPTIONAL | BGP_ATTR_FLAG_EXTENDED,
+		 BGP_ATTR_MP_REACH_NLRI, 0, 0 };
+    vec_add (data, mh, 4);
+    mp_len_off = vec_len (data) - 2;
+    vec_add (data, mp, 4 + mp[3] + 1); /* AFI, SAFI, next hop, reserved */
+    vec_add1 (data, as4 != 0);
+  }
+
+  bgp_evpn_rib_init ();
+  p = hash_get_mem (rib->attrs_by_data, data);
+  if (p)
+    {
+      vec_free (data);
+      a = pool_elt_at_index (rib->attrs, p[0]);
+    }
+  else
+    {
+      pool_get_zero (rib->attrs, a);
+      a->data = data;
+      a->mp_len_off = mp_len_off;
+      hash_set_mem (rib->attrs_by_data, a->data, a - rib->attrs);
+    }
+  a->refs++;
+  return a - rib->attrs + 1;
+}
+
+void
+bgp_evpn_attrs_put (u32 ref)
+{
+  bgp_evpn_rib_t *rib = &bgp_get_main ()->evpn_rib;
+  bgp_evpn_attrs_t *a;
+
+  if (!ref)
+    return;
+  a = pool_elt_at_index (rib->attrs, ref - 1);
+  if (--a->refs)
+    return;
+  hash_unset_mem (rib->attrs_by_data, a->data);
+  vec_free (a->data);
+  pool_put (rib->attrs, a);
 }
 
 /* The same attributes, as received (vni and mpls are derived from them) */
@@ -289,8 +369,9 @@ bgp_evpn_rib_same_route (bgp_evpn_rib_entry_t *a, bgp_evpn_rib_entry_t *b)
 }
 
 /* Store or replace a received route. Returns 0 and takes ownership of
- * route->rts, or returns BGP_DROP_<reason> + 1 if a new route was refused by
- * a limit (bgp_evpn_admit); the caller then still owns route->rts.
+ * route->rts and route->nlri, or returns BGP_DROP_<reason> + 1 if a new route
+ * was refused by a limit (bgp_evpn_admit); the caller then still owns them.
+ * It takes its own reference to route->attrs.
  * Replacing a stored route is never refused. */
 int
 bgp_evpn_rib_update (bgp_evpn_rib_entry_t *route)
@@ -316,6 +397,9 @@ bgp_evpn_rib_update (bgp_evpn_rib_entry_t *route)
       if (bgp_evpn_rib_same_route (e, route))
 	received = e->timestamp; /* re-sent unchanged: it keeps its age */
       vec_free (e->rts);
+      vec_free (e->nlri);
+      /* The caller has a reference: the same ones do not go away here */
+      bgp_evpn_attrs_put (e->attrs);
     }
   else
     {
@@ -333,7 +417,10 @@ bgp_evpn_rib_update (bgp_evpn_rib_entry_t *route)
   *e = *route;
   e->stale = 0;
   e->timestamp = received;
+  if (e->attrs)
+    pool_elt_at_index (rib->attrs, e->attrs - 1)->refs++;
   route->rts = 0;
+  route->nlri = 0;
 
   bgp_evpn_rib_link (index);
   bgp_evpn_rib_mark (e);
@@ -352,6 +439,8 @@ bgp_evpn_rib_delete_index (u32 index)
   bgp_evpn_account (e, -1);
   mhash_unset (&rib->by_key, &e->key, 0);
   vec_free (e->rts);
+  vec_free (e->nlri);
+  bgp_evpn_attrs_put (e->attrs);
   pool_put (rib->entries, e);
 }
 

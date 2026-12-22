@@ -139,7 +139,10 @@ class RtrCache:
 
 
 def _decode_update(b, two_octet):
-    """{withdrawn, prefixes, as_path, eor} of a BGP UPDATE message."""
+    """{withdrawn, prefixes, as_path, eor} of a BGP UPDATE message; with
+    MP_REACH_NLRI or MP_UNREACH_NLRI also afi, safi, nlri (hex) and, for the
+    first, nexthop (hex). mp_eor: the End-of-RIB of that AFI/SAFI. attrs: the
+    other path attributes, {type: value in hex}."""
     out = {"withdrawn": [], "prefixes": [], "as_path": None}
     body = b[19:]
     wl = struct.unpack("!H", body[:2])[0]
@@ -178,6 +181,16 @@ def _decode_update(b, two_octet):
                                             "big") for k in range(n)]
                 q += 2 + w * n
             out["as_path"] = path
+        if ty in (14, 15):
+            out["afi"], out["safi"] = struct.unpack("!HB", v[:3])
+            n = 3
+            if ty == 14:
+                out["nexthop"] = v[4:4 + v[3]].hex()
+                n = 5 + v[3]
+            out["nlri"] = v[n:].hex()
+            out["mp_eor"] = ty == 15 and len(v) == 3
+        else:
+            out.setdefault("attrs", {})[ty] = v.hex()
     out["eor"] = not (out["withdrawn"] or out["prefixes"] or attrs)
     return out
 
@@ -212,6 +225,7 @@ class BmpStation:
                                     body[1] & 0x80 else
                                     ipaddress.IPv4Address(body[22:26]))
                     m["peer_as"] = struct.unpack("!I", body[26:30])[0]
+                    m["peer_id"] = str(ipaddress.IPv4Address(body[30:34]))
                     m["post_policy"] = bool(flags & 0x40)
                     m["two_octet"] = bool(flags & 0x20)
                     rest = body[42:]

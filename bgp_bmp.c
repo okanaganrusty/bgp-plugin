@@ -6,8 +6,12 @@
  *
  * To each station that is up:
  *   Initiation (sysDescr, sysName);
- *   Peer Up for every Established session, then its paths from the RIB as
- *     post-policy Route Monitoring (L flag), then an End-of-RIB;
+ *   Peer Up for every Established session;
+ *   the table dump: the sessions' IPv4 and IPv6 paths from the RIB as
+ *     post-policy Route Monitoring (L flag), their EVPN routes from the
+ *     Adj-RIB-In, as received, as pre-policy; after each AFI/SAFI an
+ *     End-of-RIB for every session that has it. The dump goes on as the
+ *     station reads (BMP_DUMP_BACKLOG), with live updates in between;
  *   from then on: Peer Up / Peer Down as sessions change, and each UPDATE
  *     received as pre-policy Route Monitoring (the UPDATE as it came, A flag
  *     when the session uses 2-octet AS numbers);
@@ -27,6 +31,16 @@
 #define BMP_PEER_UP	3
 #define BMP_INITIATION	4
 #define BMP_TERMINATION 5
+
+/* The table dump waits while this much is queued: far less than what
+ * bgp_tcpc_send resets a station for */
+#define BMP_DUMP_BACKLOG (1 << 20)
+
+/* Tables of the dump, in this order */
+#define BMP_DUMP_IPV4 0
+#define BMP_DUMP_IPV6 1
+#define BMP_DUMP_EVPN 2
+#define BMP_DUMP_N    3
 
 #define BMP_PEER_FLAG_V 0x80 /* IPv6 peer */
 #define BMP_PEER_FLAG_L 0x40 /* post-policy */
@@ -69,7 +83,7 @@ bmp_peer_hdr (u8 *m, bgp_session_t *s, u8 flags)
   h[1] = flags | (ip46_address_is_ip4 (&s->remote_addr) ? 0 : BMP_PEER_FLAG_V);
   clib_memcpy (h + 10, &s->remote_addr, 16);
   *(u32 *) (h + 26) = clib_host_to_net_u32 (s->remote_as);
-  *(u32 *) (h + 30) = clib_host_to_net_u32 (s->remote_bgp_id);
+  *(u32 *) (h + 30) = s->remote_bgp_id; /* network order */
   *(u32 *) (h + 34) = clib_host_to_net_u32 ((u32) t);
   *(u32 *) (h + 38) =
     clib_host_to_net_u32 ((u32) ((t - (u32) t) * 1e6));
@@ -132,7 +146,15 @@ void
 bgp_bmp_peer_down (bgp_session_t *s)
 {
   u8 *m, r;
+  bgp_tcpc_t *c;
 
+  /* Not in a dump any more: its next session is sent live from the start */
+  pool_foreach (c, bgp_get_main ()->tcpcs)
+    {
+      u32 i = vec_search (c->bmp_dump, s->session_index);
+      if (i != ~0)
+	vec_del1 (c->bmp_dump, i);
+    }
   if (!bgp_bmp_any_up ())
     return;
   m = bmp_begin (BMP_PEER_DOWN);
@@ -171,20 +193,20 @@ bgp_bmp_route_monitor (bgp_session_t *s, u8 *pdu, u32 len)
   vec_free (m);
 }
 
-/* One RIB path as an UPDATE with 4-octet AS numbers (post-policy dump) */
+/* An UPDATE of the post-policy dump, with 4-octet AS numbers: its header,
+ * ORIGIN and AS_PATH */
 static u8 *
-bmp_rib_update (bgp_session_t *s, bgp_rib_prefix_t *rp, bgp_rib_entry_t *e)
+bmp_update_begin (u8 origin, u32 *as_path, u8 confed_len)
 {
   u8 *u = 0, h[BGP_HEADER_LEN + 4];
-  u32 i, cl = clib_min (e->confed_len, vec_len (e->as_path));
-  u32 nseq = vec_len (e->as_path) - cl, alen;
-  u8 bytes = (rp->prefix_len + 7) / 8;
+  u32 i, cl = clib_min (confed_len, vec_len (as_path));
+  u32 nseq = vec_len (as_path) - cl;
 
   clib_memset (h, 0, sizeof (h));
   vec_add (u, h, sizeof (h));
   /* ORIGIN */
   {
-    u8 a[4] = { BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_ORIGIN, 1, e->origin };
+    u8 a[4] = { BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_ORIGIN, 1, origin };
     vec_add (u, a, 4);
   }
   /* AS_PATH: confederation segment, then the sequence (each <= 255) */
@@ -200,7 +222,7 @@ bmp_rib_update (bgp_session_t *s, bgp_rib_prefix_t *rp, bgp_rib_entry_t *e)
 	vec_add (u, sh, 2);
 	for (i = 0; i < sh[1]; i++)
 	  {
-	    u32 as = clib_host_to_net_u32 (e->as_path[i]);
+	    u32 as = clib_host_to_net_u32 (as_path[i]);
 	    vec_add (u, (u8 *) &as, 4);
 	  }
       }
@@ -210,47 +232,257 @@ bmp_rib_update (bgp_session_t *s, bgp_rib_prefix_t *rp, bgp_rib_entry_t *e)
 	vec_add (u, sh, 2);
 	for (i = 0; i < sh[1]; i++)
 	  {
-	    u32 as = clib_host_to_net_u32 (e->as_path[cl + i]);
+	    u32 as = clib_host_to_net_u32 (as_path[cl + i]);
 	    vec_add (u, (u8 *) &as, 4);
 	  }
       }
   }
-  /* NEXT_HOP */
-  {
-    u8 a[3] = { BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_NEXT_HOP, 4 };
-    vec_add (u, a, 3);
-    vec_add (u, (u8 *) &e->next_hop, 4);
-  }
-  if (e->med)
-    {
-      u8 a[3] = { BGP_ATTR_FLAG_OPTIONAL, BGP_ATTR_MED, 4 };
-      u32 v = clib_host_to_net_u32 (e->med);
-      vec_add (u, a, 3);
-      vec_add (u, (u8 *) &v, 4);
-    }
-  if (e->from_ibgp || bgp_session_is_confed (s))
-    {
-      u8 a[3] = { BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_LOCAL_PREF, 4 };
-      u32 v = clib_host_to_net_u32 (e->local_pref);
-      vec_add (u, a, 3);
-      vec_add (u, (u8 *) &v, 4);
-    }
-  vec_append (u, e->pass_attrs);
-  alen = vec_len (u) - BGP_HEADER_LEN - 4;
-  *(u16 *) (u + BGP_HEADER_LEN + 2) = clib_host_to_net_u16 (alen);
-  if (s->addpath_rx_ipv4)
-    {
-      u32 id = clib_host_to_net_u32 (e->path_id);
-      vec_add (u, (u8 *) &id, 4);
-    }
-  vec_add1 (u, rp->prefix_len);
-  vec_add (u, (u8 *) &rp->prefix, bytes);
-  bgp_build_header (u, vec_len (u), BGP_MSG_UPDATE);
   return u;
 }
 
-/* The station is up: Initiation, then every Established peer with its
- * paths */
+static u8 *
+bmp_put_u32_attr (u8 *u, u8 flags, u8 type, u32 v)
+{
+  u8 a[3] = { flags, type, 4 };
+  v = clib_host_to_net_u32 (v);
+  vec_add (u, a, 3);
+  vec_add (u, (u8 *) &v, 4);
+  return u;
+}
+
+static u8 *
+bmp_put_path_id (u8 *u, u32 path_id)
+{
+  path_id = clib_host_to_net_u32 (path_id);
+  vec_add (u, (u8 *) &path_id, 4);
+  return u;
+}
+
+/* The path attributes end here; IPv4 NLRI may follow */
+static void
+bmp_update_attrs_end (u8 *u)
+{
+  *(u16 *) (u + BGP_HEADER_LEN + 2) =
+    clib_host_to_net_u16 (vec_len (u) - BGP_HEADER_LEN - 4);
+}
+
+static u8 *
+bmp_ipv4_update (bgp_session_t *s, bgp_rib_prefix_t *rp, bgp_rib_entry_t *e)
+{
+  u8 *u = bmp_update_begin (e->origin, e->as_path, e->confed_len);
+
+  u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_NEXT_HOP,
+			clib_net_to_host_u32 (e->next_hop.as_u32));
+  if (e->med)
+    u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_OPTIONAL, BGP_ATTR_MED, e->med);
+  if (e->from_ibgp || bgp_session_is_confed (s))
+    u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_LOCAL_PREF,
+			  e->local_pref);
+  vec_append (u, e->pass_attrs);
+  bmp_update_attrs_end (u);
+  if (s->addpath_rx_ipv4)
+    u = bmp_put_path_id (u, e->path_id);
+  vec_add1 (u, rp->prefix_len);
+  vec_add (u, (u8 *) &rp->prefix, (rp->prefix_len + 7) / 8);
+  return u;
+}
+
+static u8 *
+bmp_ipv6_update (bgp_session_t *s, bgp_rib6_path_t *p)
+{
+  u8 *u = bmp_update_begin (p->origin, p->as_path, p->confed_len);
+  u8 bytes = (p->len + 7) / 8;
+  u8 nhl = ip6_address_is_zero (&p->nh_ll) ? 16 : 32;
+  u32 vlen = 4 + nhl + 1 + (s->addpath_rx_ipv6 ? 4 : 0) + 1 + bytes;
+
+  if (p->med)
+    u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_OPTIONAL, BGP_ATTR_MED, p->med);
+  if (p->from_ibgp || p->from_confed)
+    u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_LOCAL_PREF,
+			  p->local_pref);
+  vec_append (u, p->pass_attrs);
+  {
+    /* MP_REACH_NLRI: AFI, SAFI, next hop (RFC 2545), reserved, NLRI */
+    u8 a[7] = { BGP_ATTR_FLAG_OPTIONAL, BGP_ATTR_MP_REACH_NLRI, vlen,
+		0, BGP_AFI_IPV6, BGP_SAFI_UNICAST, nhl };
+    vec_add (u, a, 7);
+  }
+  vec_add (u, (u8 *) &p->nh, 16);
+  if (nhl == 32)
+    vec_add (u, (u8 *) &p->nh_ll, 16);
+  vec_add1 (u, 0);
+  if (s->addpath_rx_ipv6)
+    u = bmp_put_path_id (u, p->path_id);
+  vec_add1 (u, p->len);
+  vec_add (u, (u8 *) &p->prefix, bytes);
+  bmp_update_attrs_end (u);
+  return u;
+}
+
+/* An EVPN route: the peer's own path attributes and NLRI */
+static u8 *
+bmp_evpn_update (bgp_session_t *s, bgp_evpn_rib_entry_t *e,
+		 bgp_evpn_attrs_t *a)
+{
+  u8 *u = 0, h[BGP_HEADER_LEN + 4];
+  u32 mp;
+
+  clib_memset (h, 0, sizeof (h));
+  vec_add (u, h, sizeof (h));
+  mp = vec_len (u) + a->mp_len_off;
+  vec_add (u, a->data, vec_len (a->data) - 1);
+  if (s->addpath_rx_evpn)
+    u = bmp_put_path_id (u, e->key.path_id);
+  vec_append (u, e->nlri);
+  *(u16 *) (u + mp) = clib_host_to_net_u16 (vec_len (u) - mp - 2);
+  bmp_update_attrs_end (u);
+  return u;
+}
+
+/* Route Monitoring with this UPDATE, which is freed */
+static void
+bmp_send_update (bgp_tcpc_t *c, bgp_session_t *s, u8 flags, u8 *u)
+{
+  u8 *m = bmp_begin (BMP_ROUTE_MON);
+
+  bgp_build_header (u, vec_len (u), BGP_MSG_UPDATE);
+  m = bmp_peer_hdr (m, s, flags);
+  vec_append (m, u);
+  bmp_send_one (c, m);
+  vec_free (m);
+  vec_free (u);
+}
+
+/* End-of-RIB (RFC 4724 2), for a session that has the AFI/SAFI */
+static void
+bmp_send_eor (bgp_tcpc_t *c, bgp_session_t *s, u8 table)
+{
+  u8 *u = 0, h[BGP_HEADER_LEN + 4];
+
+  if (!(table == BMP_DUMP_IPV4 ? s->mp_reach_ipv4_unicast :
+	table == BMP_DUMP_IPV6 ? s->mp_reach_ipv6_unicast :
+				 s->mp_evpn))
+    return;
+  clib_memset (h, 0, sizeof (h));
+  vec_add (u, h, sizeof (h));
+  if (table != BMP_DUMP_IPV4)
+    {
+      u16 afi = table == BMP_DUMP_IPV6 ? BGP_AFI_IPV6 : BGP_AFI_L2VPN;
+      u8 a[6] = { BGP_ATTR_FLAG_OPTIONAL, BGP_ATTR_MP_UNREACH_NLRI, 3,
+		  afi >> 8, afi & 0xff,
+		  table == BMP_DUMP_IPV6 ? BGP_SAFI_UNICAST : BGP_SAFI_EVPN };
+      vec_add (u, a, 6);
+      bmp_update_attrs_end (u);
+    }
+  bmp_send_update (c, s,
+		   table != BMP_DUMP_EVPN ? BMP_PEER_FLAG_L :
+		   s->as4		  ? 0 :
+					    BMP_PEER_FLAG_A,
+		   u);
+}
+
+/* The session with this index, if it is in the dump */
+static bgp_session_t *
+bmp_dump_session (bgp_tcpc_t *c, u32 session_index)
+{
+  if (vec_search (c->bmp_dump, session_index) == ~0)
+    return 0;
+  return bgp_session_get (session_index, BGP_THREAD_INDEX);
+}
+
+/* What is at index i of the table the dump is at */
+static void
+bmp_dump_one (bgp_tcpc_t *c, u32 i)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_session_t *s;
+
+  if (c->bmp_dump_table == BMP_DUMP_IPV4)
+    {
+      bgp_rib_prefix_t *rp;
+      u32 *pi;
+      if (pool_is_free_index (bm->rib_table.prefixes, i))
+	return;
+      rp = pool_elt_at_index (bm->rib_table.prefixes, i);
+      vec_foreach (pi, rp->paths)
+	{
+	  bgp_rib_entry_t *e = pool_elt_at_index (bm->rib_table.entries, *pi);
+	  if (e->source == BGP_RIB_SOURCE_PEER &&
+	      (s = bmp_dump_session (c, e->peer_session_index)))
+	    bmp_send_update (c, s, BMP_PEER_FLAG_L,
+			     bmp_ipv4_update (s, rp, e));
+	}
+    }
+  else if (c->bmp_dump_table == BMP_DUMP_IPV6)
+    {
+      bgp_rib6_path_t *p;
+      if (pool_is_free_index (bm->rib6_paths, i))
+	return;
+      p = pool_elt_at_index (bm->rib6_paths, i);
+      if (!p->local && (s = bmp_dump_session (c, p->session_index)))
+	bmp_send_update (c, s, BMP_PEER_FLAG_L, bmp_ipv6_update (s, p));
+    }
+  else
+    {
+      bgp_evpn_rib_t *rib = &bm->evpn_rib;
+      bgp_evpn_rib_entry_t *e;
+      u32 *si;
+      if (pool_is_free_index (rib->entries, i))
+	return;
+      e = pool_elt_at_index (rib->entries, i);
+      /* Stale: the peer sends it again, or it goes, which BMP is not told */
+      if (!e->attrs || e->stale)
+	return;
+      vec_foreach (si, c->bmp_dump)
+	if ((s = bgp_session_get (*si, BGP_THREAD_INDEX)) &&
+	    bgp_addr_eq (&s->remote_addr, &e->key.peer))
+	  {
+	    bgp_evpn_attrs_t *a =
+	      pool_elt_at_index (rib->attrs, e->attrs - 1);
+	    bmp_send_update (c, s, vec_end (a->data)[-1] ? 0 : BMP_PEER_FLAG_A,
+			     bmp_evpn_update (s, e, a));
+	    break;
+	  }
+    }
+}
+
+/* Go on with the table dump until enough is queued. A route that changes
+ * meanwhile is sent live, so it does not matter which side of the position
+ * its pool index is on. */
+void
+bgp_bmp_tx (bgp_tcpc_t *c)
+{
+  bgp_main_t *bm = bgp_get_main ();
+
+  while (c->state == BGP_TCPC_UP && vec_len (c->bmp_dump) &&
+	 vec_len (c->tx) < BMP_DUMP_BACKLOG)
+    {
+      u32 *si, n = c->bmp_dump_table == BMP_DUMP_IPV4 ?
+		     pool_len (bm->rib_table.prefixes) :
+		   c->bmp_dump_table == BMP_DUMP_IPV6 ?
+		     pool_len (bm->rib6_paths) :
+		     pool_len (bm->evpn_rib.entries);
+      if (c->bmp_dump_next < n)
+	{
+	  bmp_dump_one (c, c->bmp_dump_next++);
+	  continue;
+	}
+      /* A copy: a station that is reset loses its bmp_dump */
+      u32 *sessions = vec_dup (c->bmp_dump);
+      vec_foreach (si, sessions)
+	{
+	  bgp_session_t *s = bgp_session_get (*si, BGP_THREAD_INDEX);
+	  if (s)
+	    bmp_send_eor (c, s, c->bmp_dump_table);
+	}
+      vec_free (sessions);
+      c->bmp_dump_next = 0;
+      if (++c->bmp_dump_table == BMP_DUMP_N)
+	vec_free (c->bmp_dump);
+    }
+}
+
+/* The station is up: Initiation, every Established peer, their routes */
 void
 bgp_bmp_up (bgp_tcpc_t *c)
 {
@@ -280,51 +512,26 @@ bgp_bmp_up (bgp_tcpc_t *c)
   bmp_send_one (c, m);
   vec_free (m);
 
+  vec_reset_length (c->bmp_dump);
+  c->bmp_dump_table = 0;
+  c->bmp_dump_next = 0;
   bgp_foreach_session (s)
     {
-      bgp_rib_prefix_t *rp;
       if (s->state != BGP_STATE_ESTABLISHED || c->state != BGP_TCPC_UP)
 	continue;
       m = bmp_peer_up_msg (s);
       bmp_send_one (c, m);
       vec_free (m);
-      pool_foreach (rp, bm->rib_table.prefixes)
-	{
-	  u32 *pi;
-	  vec_foreach (pi, rp->paths)
-	    {
-	      bgp_rib_entry_t *e =
-		pool_elt_at_index (bm->rib_table.entries, *pi);
-	      u8 *u;
-	      if (e->source != BGP_RIB_SOURCE_PEER ||
-		  e->peer_session_index != s->session_index)
-		continue;
-	      u = bmp_rib_update (s, rp, e);
-	      m = bmp_begin (BMP_ROUTE_MON);
-	      m = bmp_peer_hdr (m, s, BMP_PEER_FLAG_L);
-	      vec_append (m, u);
-	      bmp_send_one (c, m);
-	      vec_free (m);
-	      vec_free (u);
-	    }
-	}
-      /* End-of-RIB: an empty UPDATE */
-      {
-	u8 eor[BGP_HEADER_LEN + 4];
-	clib_memset (eor, 0, sizeof (eor));
-	bgp_build_header (eor, sizeof (eor), BGP_MSG_UPDATE);
-	m = bmp_begin (BMP_ROUTE_MON);
-	m = bmp_peer_hdr (m, s, BMP_PEER_FLAG_L);
-	vec_add (m, eor, sizeof (eor));
-	bmp_send_one (c, m);
-	vec_free (m);
-      }
+      if (c->state == BGP_TCPC_UP)
+	vec_add1 (c->bmp_dump, s->session_index);
     }
+  bgp_bmp_tx (c);
 }
 
 void
 bgp_bmp_down (bgp_tcpc_t *c)
 {
+  vec_free (c->bmp_dump);
   vlib_log_notice (bgp_get_main ()->log_class, "BMP station %U:%u down",
 		   format_ip4_address, &c->addr, c->port);
 }

@@ -1795,8 +1795,12 @@ changes. `show bgp rpki [vrps]`, `show bgp rpki validate <prefix>/<len>
 origin-as <asn>`.
 
 **BMP (RFC 7854).** `bgp bmp station <ip> port <n>`. The station gets an
-Initiation, then for each Established peer a Peer Up (with both OPENs), its
-routes from the RIB as post-policy Route Monitoring, and an End-of-RIB. Then
+Initiation, a Peer Up for each Established peer (with both OPENs), then the
+peers' routes: IPv4 and IPv6 unicast from the RIB as post-policy Route
+Monitoring, EVPN from the Adj-RIB-In as pre-policy, with the path attributes
+as received. An End-of-RIB per peer and negotiated AFI/SAFI follows each of
+the three. At most about 1 MB of this is queued at a time, so the size of the
+tables does not matter; updates received meanwhile are sent in between. Then
 Peer Up / Peer Down (with the NOTIFICATION when there was one) as sessions
 change, and every UPDATE received as pre-policy Route Monitoring. Deleting
 the station sends a Termination. `show bgp bmp`. Statistics Reports are not
@@ -2924,7 +2928,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | Redistribute connected; soft reconfiguration | rfc `test_48`, `test_36`; ipv4_tables `test_06` |
 | Redistribute static; with ADD-PATH peers; 20,000 routes | rfc `test_50`, `test_51`; stress `test_10` |
 | RPKI-RTR version 0 and 1, static ROAs, origin validation | rfc `test_31`, `test_43` |
-| BMP | rfc `test_32` |
+| BMP | rfc `test_32`; the table dump: ipv6 `test_07`–`test_09` |
 | Received / advertised counts and lists match the peers' tables | rfc `test_35` |
 | Type 3 route by hand (`bgp evpn announce imet`) | rfc `test_49` |
 | Searching EVPN routes: MAC, IP, multicast; VNI, RD, route target, prefix, type | protocol `test_15`–`test_17`; `test_18` |

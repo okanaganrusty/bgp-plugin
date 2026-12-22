@@ -105,14 +105,25 @@ bgp_tcpc_flush (bgp_tcpc_t *c)
   if (!f || !vec_len (c->tx))
     return;
   n = clib_min (vec_len (c->tx), svm_fifo_max_enqueue_prod (f));
+  /* The rest goes when the fifo is empty (bgp_tcpc_tx_evt). Asked for before
+   * the fifo is filled: a worker may drain it at once. */
+  if (n < vec_len (c->tx))
+    svm_fifo_add_want_deq_ntf (f, SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
   if (n && (rv = svm_fifo_enqueue (f, n, c->tx)) > 0)
     {
       vec_delete (c->tx, rv, 0);
       if (svm_fifo_set_event (f))
 	session_program_tx_io_evt (c->handle, SESSION_IO_EVT_TX);
     }
-  if (vec_len (c->tx))
-    svm_fifo_add_want_deq_ntf (f, SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
+}
+
+/* There may be room to send */
+static void
+bgp_tcpc_tx (bgp_tcpc_t *c)
+{
+  bgp_tcpc_flush (c);
+  if (c->kind == BGP_TCPC_BMP)
+    bgp_bmp_tx (c);
 }
 
 /* Queue data. A client that falls 16 MB behind is reset. */
@@ -223,8 +234,12 @@ bgp_tcpc_tx_evt (void *arg)
 {
   bgp_tcpc_t *c =
     bgp_tcpc_by_handle ((session_handle_t) pointer_to_uword (arg));
-  if (c)
-    bgp_tcpc_flush (c);
+  if (!c)
+    return;
+  /* The fifo notifies once, until this is reset */
+  if (c->tx_fifo)
+    svm_fifo_reset_has_deq_ntf (c->tx_fifo);
+  bgp_tcpc_tx (c);
 }
 
 static void
@@ -396,6 +411,8 @@ bgp_tcpc_tick (f64 now)
 	bgp_tcpc_connect (c);
       else if (c->state == BGP_TCPC_CONNECTING && now - c->connect_at > 30)
 	bgp_tcpc_drop (c, "connect timed out");
+      else if (c->state == BGP_TCPC_UP && vec_len (c->tx))
+	bgp_tcpc_tx (c); /* should the notification have been missed */
       if (c->kind == BGP_TCPC_RTR)
 	bgp_rpki_tick (c, now);
     }
@@ -426,6 +443,7 @@ bgp_tcpc_del (bgp_tcpc_t *c)
   vec_free (c->rx);
   vec_free (c->tx);
   vec_free (c->last_error);
+  vec_free (c->bmp_dump);
   pool_put (bm->tcpcs, c);
 }
 

@@ -8,6 +8,7 @@ a, b and d also negotiate IPv4 unicast; c negotiates IPv6 unicast.
 Requirements: root (network namespaces) and python3.
 """
 
+import ipaddress
 import os
 import re
 import subprocess
@@ -295,6 +296,175 @@ class TestBGPIpv6(VppState, VppTestCase):
         self.wait_for(lambda: len(ups()) == 4, msg="BMP Peer Up missing")
         self.assertEqual(ups(), {v[0]: VPP6 if ":" in v[0] else VPP4
                                  for v in self.PEERS.values()})
+        self.assertEqual({m["peer"]: m["peer_id"]
+                          for m in c.cmd("bmp_received")["messages"]
+                          if m["type"] == "up"},
+                         {v[0]: v[2] for v in self.PEERS.values()}, "BGP IDs")
+
+    def no_station(self, c):
+        if c.ip in self.cli("show bgp bmp"):
+            self.cli(f"bgp bmp station {c.ip} del")
+
+    def bmp_station(self, c):
+        """(Re)connect c's BMP station; returns the route monitoring of the
+        table dump, once it is complete for every peer and AFI/SAFI."""
+        self.no_station(c)
+        c.cmd("bmp_clear")
+        self.cli(f"bgp bmp station {c.ip} port 1791 retry 2")
+
+        def dump():
+            return [m for m in c.cmd("bmp_received")["messages"]
+                    if m["type"] == "rm"]
+
+        def eors():
+            return sorted((m["peer"], m.get("afi", 1)) for m in dump()
+                          if m["eor"] or m.get("mp_eor"))
+        want = sorted((v[0], afi) for v in self.PEERS.values()
+                      for afi in (1, 2, 25))
+        self.wait_for(lambda: len(eors()) >= len(want), 60,
+                      lambda: f"BMP table dump: {eors()}")
+        self.assertEqual(eors(), want, "one End-of-RIB per peer and AFI/SAFI")
+        return dump()
+
+    def test_08_bmp_dump(self):
+        """The table dump of a station that connects later: IPv6 paths, and
+        EVPN routes of every type exactly as the peer sent them, once each,
+        without what was withdrawn or replaced; also with ADD-PATH, and
+        larger than what is queued at once."""
+        a, c = self.s["a"], self.s["c"]
+        c.cmd("bmp_start", port=1791)
+        self.addCleanup(self.no_station, c)
+        esi = "00112233445566778899"
+        routes = [
+            dict(type=1, vni=5000, vtep="9.9.9.21", esi=esi),
+            dict(type=2, vni=5000, vtep="9.9.9.21", mac="02:aa:00:00:00:01",
+                 ip="172.16.50.21", seq=3),
+            dict(type=2, vni=5000, vtep="9.9.9.21", mac="02:aa:00:00:00:02",
+                 ip="2001:db8:50::2", l3vni=9000, rmac="02:bb:00:00:00:01"),
+            dict(type=3, vni=5000, vtep="9.9.9.21"),
+            dict(type=4, vni=5000, vtep="9.9.9.21", esi=esi),
+            dict(type=5, vni=9000, vtep="9.9.9.21", prefix="192.168.60.0/23"),
+            dict(type=5, vni=9000, vtep="9.9.9.21", prefix="2001:db8:60::/48",
+                 as_path=[65001, 64512]),
+        ]
+        gone = dict(type=2, vni=5000, vtep="9.9.9.21", mac="02:aa:00:00:00:03")
+        for r in routes + [gone]:
+            self.addCleanup(a.cmd, "route", op="del", **r)
+
+        def evpn(msgs):
+            return sorted((m["nlri"], m["nexthop"], sorted(m["attrs"].items()))
+                          for m in msgs if m.get("afi") == 25 and m["nlri"]
+                          and "nexthop" in m and m["peer"] == a.ip)
+
+        def check():
+            """Live updates, then the dump of a new connection: the same"""
+            self.bmp_station(c)
+            c.cmd("bmp_clear")
+            for r in routes + [gone]:
+                a.cmd("route", op="add", **r)
+
+            def live():
+                return evpn(c.cmd("bmp_received")["messages"])
+            self.wait_for(lambda: len(live()) == len(routes) + 1, 20,
+                          lambda: f"live updates: {live()}")
+            want = live()
+            # Replaced: only the last one is in the table
+            c.cmd("bmp_clear")
+            routes[1]["seq"] += 1
+            a.cmd("route", op="add", **routes[1])
+            a.cmd("route", op="del", **gone)
+            self.wait_for(lambda: any(
+                m.get("afi") == 25 and m["nlri"] and "nexthop" not in m
+                for m in c.cmd("bmp_received")["messages"]), 20, "withdrawal")
+            new = live()
+            self.assertEqual(len(new), 1)
+            want = [w for w in want if w[0] != new[0][0]
+                    and "02aa00000003" not in w[0]] + new
+            dump = self.bmp_station(c)
+            self.assertEqual(evpn(dump), sorted(want))
+            self.assertFalse([m for m in dump if m.get("afi") == 25
+                              and m["post_policy"]], "EVPN is pre-policy")
+        check()
+
+        # IPv6, from the RIB: post-policy
+        self.add6("a", "2001:db8:a7::/47", as_path=[65001, 64999], med=7)
+        self.wait_for(lambda: "2001:db8:a6::/47" in self.cli("show bgp ipv6"),
+                      msg="IPv6 route")
+        m = [m for m in self.bmp_station(c)
+             if m.get("afi") == 2 and m["nlri"] and m["peer"] == a.ip]
+        self.assertEqual(len(m), 1, m)
+        self.assertEqual((m[0]["nlri"], m[0]["as_path"], m[0]["attrs"]["4"],
+                          m[0]["post_policy"]),
+                         ("2f20010db800a6", [65001, 64999], "00000007", True))
+        self.assertEqual(m[0]["nexthop"][:32],
+                         ipaddress.IPv6Address(self.ADDR6["a"]).packed.hex())
+
+        # ADD-PATH: with the path IDs
+        self.addCleanup(self.reopen, a, add_path=0)
+        self.addCleanup(self.cli,
+                        f"bgp peer add-path {a.ip} l2vpn-evpn disable")
+        self.cli(f"bgp peer add-path {a.ip} l2vpn-evpn receive")
+        a.cmd("withdraw_all")   # else sent again, without path IDs
+        self.wait_for(lambda: not self.evpn_count(), msg="EVPN routes left")
+        self.reopen(a, add_path=2)
+        for i, r in enumerate(routes + [gone]):
+            r["path_id"] = 70 + i
+        check()
+
+    def reopen(self, sp, **config):
+        n = sp.sessions()
+        sp.cmd("config", **config)
+        sp.cmd("close")
+
+        def up():
+            if sp.sessions() == n:      # do not wait for the idle hold time
+                self.cli(f"bgp peer connect {sp.ip}")
+            return sp.sessions() > n
+        self.wait_for(up, 40, "session not up again")
+        sp.up(n)
+
+    def test_09_bmp_large_dump(self):
+        """20000 EVPN routes: several times what the dump queues at once. All
+        arrive, and changes made during the dump are not lost."""
+        a, c = self.s["a"], self.s["c"]
+        c.cmd("bmp_start", port=1792)
+        self.addCleanup(self.no_station, c)
+        self.cli("set logging class bgp level warn")
+        self.addCleanup(self.cli, "set logging class bgp level debug")
+        blk = dict(vni=5001, vteps=["9.9.9.21"], seq=0)
+        self.addCleanup(a.cmd, "withdraw_all")
+        a.cmd("macs", op="add", start=0, count=20000, **blk)
+        self.wait_for(lambda: self.evpn_count() >= 20000, 60,
+                      lambda: f"{self.evpn_count()} EVPN routes")
+        self.no_station(c)
+        c.cmd("bmp_clear")
+        self.cli(f"bgp bmp station {c.ip} port 1792 retry 2")
+        self.wait_for(lambda: c.cmd("bmp_received")["messages"], 20, "BMP")
+        a.cmd("macs", op="del", start=19000, count=1000, **blk)
+        a.cmd("macs", op="add", start=30000, count=500, **blk)
+
+        def table():
+            """What a collector has after the messages so far"""
+            t = set()
+            for m in c.cmd("bmp_received")["messages"]:
+                if m["type"] != "rm" or m.get("afi") != 25 or \
+                        m["peer"] != a.ip:
+                    continue
+                b, macs = bytes.fromhex(m["nlri"]), set()
+                while b:
+                    macs.add(b[25:31].hex())    # type 2: MAC at 2 + 23
+                    b = b[2 + b[1]:]
+                t = t | macs if "nexthop" in m else t - macs
+            return t
+        want = {f"0289{i:08x}" for i in (*range(19000), *range(30000, 30500))}
+        self.wait_for(lambda: table() == want, 60,
+                      lambda: f"{len(table())} routes, not {len(want)}")
+        self.assertEqual([m["type"] for m in c.cmd("bmp_received")["messages"]
+                          if m["type"] in ("init", "closed", "down")], ["init"],
+                         "the station was reset")
+
+    def evpn_count(self):
+        return self.vapi.bgp_evpn_dataplane_summary().rib_routes
 
     # ---- filters ---------------------------------------------------------------
     def test_10_prefix_list(self):
