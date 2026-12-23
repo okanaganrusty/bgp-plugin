@@ -91,6 +91,11 @@
  *       l2vpn-evpn on
  *       disable                     # configure but do not connect
  *     }
+ *     peer-group LEAVES {           # what a peer { } has, but "disable", and:
+ *       remote-as 65010
+ *       member 10.0.0.3             # a static member (repeat)
+ *       listen-range 10.1.0.0/16 limit 100  # dynamic neighbors (repeat)
+ *     }
  *
  *     memory-size 256               # MB, BGP heap (IPv4 RIB, sessions)
  *     ipv4-maximum-paths 4          # ECMP [relax]
@@ -103,13 +108,13 @@
  * The stanza is parsed and checked at startup (a mistake stops VPP with an
  * error), then turned into the equivalent CLI commands, in dependency order:
  * limits, local-as/router-id, lists and route-policies, EVPN, our routes,
- * peers each with its filters, enable, peer connect. The
+ * peer groups and peers each with its filters, enable, peer connect. The
  * bgp-startup-config process runs them after the main loop starts. A command
  * that fails (typically because an interface or bridge domain does not exist
  * yet, e.g. it is created by a startup-config script) is retried every second
  * until startup-retry-timeout, then logged as an error. No session comes up
  * before its filters are in place: BGP is not enabled until the lists,
- * route-policies and RPKI settings are applied. "show bgp startup-config"
+ * route-policies, RPKI settings and peer groups are applied. "show bgp startup-config"
  * lists every command and its result.
  */
 
@@ -129,9 +134,18 @@ u8 *
 format_bgp_cfg_line (u8 *s, va_list *args)
 {
   static const char pw[] = "bgp peer password ", sec[] = " secret ",
-		    set[] = "password ";
+		    set[] = "password ", grp[] = "bgp peer-group ",
+		    conf[] = " config password ";
   u8 *l = va_arg (*args, u8 *);
   u32 n = vec_len (l), i = 0, words = 0;
+
+  if (n > sizeof (grp) - 1 && !memcmp (l, grp, sizeof (grp) - 1))
+    {
+      for (i = sizeof (grp) - 1; i < n && l[i] != ' '; i++)
+	; /* the name */
+      if (n > i + sizeof (conf) - 1 && !memcmp (l + i, conf, sizeof (conf) - 1))
+	return format (s, "%.*s%s<hidden>", i, l, conf);
+    }
 
   if (n > sizeof (pw) - 1 && !memcmp (l, pw, sizeof (pw) - 1))
     {
@@ -486,21 +500,20 @@ bgp_cfg_evpn (unformat_input_t *in, u8 ***es_lines)
 			 &sub))
 	{
 	  u32 bd = 0, len;
-	  u8 *bvi = 0, *extra = 0, *ann = 0;
-	  ip4_address_t a;
+	  u8 *bvi = 0, *extra = 0, **pfx, **ann = 0;
+	  ip46_address_t a;
 	  while (unformat_check_input (&sub) != UNFORMAT_END_OF_INPUT)
 	    {
 	      if (unformat (&sub, "bd %u", &bd))
 		;
 	      else if (unformat (&sub, "bvi %v", &bvi))
 		;
-	      else if (unformat (&sub, "announce %U/%u", unformat_ip4_address, &a,
-				 &len) &&
-		       len <= 32)
-		{
-		  vec_add (ann, (u8 *) &a, 4);
-		  vec_add1 (ann, len);
-		}
+	      else if (unformat (&sub, "announce %U/%u", unformat_ip4_address,
+				 &a.ip4, &len))
+		vec_add1 (ann, format (0, "%U/%u", format_ip4_address, &a.ip4, len));
+	      else if (unformat (&sub, "announce %U/%u", unformat_ip6_address,
+				 &a.ip6, &len))
+		vec_add1 (ann, format (0, "%U/%u", format_ip6_address, &a.ip6, len));
 	      else if (unformat (&sub, "%U", unformat_bgp_cfg_encap, &extra))
 		;
 	      else
@@ -516,6 +529,8 @@ bgp_cfg_evpn (unformat_input_t *in, u8 ***es_lines)
 					"required", vni);
 	  if (err)
 	    {
+	      vec_foreach (pfx, ann)
+		vec_free (*pfx);
 	      vec_free (ann);
 	      vec_free (bvi);
 	      vec_free (extra);
@@ -523,9 +538,11 @@ bgp_cfg_evpn (unformat_input_t *in, u8 ***es_lines)
 	    }
 	  bgp_cfg_add ("bgp l2vpn evpn l3vni %u bd %u bvi %v%v", vni, bd, bvi,
 		       extra);
-	  for (int i = 0; i < vec_len (ann); i += 5)
-	    bgp_cfg_add ("bgp evpn announce prefix %U/%u l3vni %u",
-			 format_ip4_address, ann + i, ann[i + 4], vni);
+	  vec_foreach (pfx, ann)
+	    {
+	      bgp_cfg_add ("bgp evpn announce prefix %v l3vni %u", *pfx, vni);
+	      vec_free (*pfx);
+	    }
 	  vec_free (ann);
 	  vec_free (bvi);
 	  vec_free (extra);
@@ -672,8 +689,10 @@ unformat_bgp_cfg_filter (unformat_input_t *in, va_list *args)
   return 0;
 }
 
+/* members, ranges: a peer group's, else 0 */
 static clib_error_t *
-bgp_cfg_peer (ip46_address_t *addr, unformat_input_t *in, u8 ***connect)
+bgp_cfg_peer (ip46_address_t *addr, unformat_input_t *in, u8 ***connect,
+	      ip46_address_t **members, u8 ***ranges)
 {
   u32 ras = 0, las = 0, hold = ~0, retry = ~0, maxr = ~0, v;
   u32 lp = ~0, allowas = ~0, maxr4 = ~0, maxr6 = ~0, bfd_int = 0, bfd_mult = 0;
@@ -693,11 +712,21 @@ bgp_cfg_peer (ip46_address_t *addr, unformat_input_t *in, u8 ***connect)
   u32 out, kind;
   u32 mrai = ~0;
   u8 *add, *name = 0;
+  ip46_address_t member;
   clib_error_t *err;
 
   while (unformat_check_input (in) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (in, "remote-as %u", &ras))
+      if (members && unformat (in, "member %U", unformat_bgp_addr, &member))
+	vec_add1 (*members, member);
+      else if (ranges && unformat (in, "listen-range %v limit %u", &name, &v))
+	{
+	  vec_add1 (*ranges, format (0, "%v limit %u", name, v));
+	  vec_free (name);
+	}
+      else if (ranges && unformat (in, "listen-range %v", &name))
+	vec_add1 (*ranges, name), name = 0;
+      else if (unformat (in, "remote-as %u", &ras))
 	;
       else if (unformat (in, "local-as %u", &las))
 	;
@@ -834,7 +863,7 @@ bgp_cfg_peer (ip46_address_t *addr, unformat_input_t *in, u8 ***connect)
 	efa = 0;
       else if (unformat (in, "allowas-in %u", &v))
 	allowas = v;
-      else if (unformat (in, "disable"))
+      else if (!members && unformat (in, "disable"))
 	disabled = 1;
       else
 	{
@@ -991,6 +1020,73 @@ bad: /* what was parsed so far */
   return err;
 }
 
+/* peer-group <name> { ... }: the lines of a peer with an address that no peer
+ * has, made into those of the group. "bgp enable" waits for them: dynamic
+ * neighbors must not come before the group's filters and password. */
+static clib_error_t *
+bgp_cfg_peer_group (u8 *name, unformat_input_t *in, u8 ***connect)
+{
+  static const char add[] = "bgp peer add remote", peer[] = "bgp peer ";
+  bgp_main_t *bm = bgp_get_main ();
+  ip46_address_t none = {}, *members = 0, *m;
+  u8 **ranges = 0, **unused = 0, **r, *addr;
+  u32 first = vec_len (bm->startup_lines);
+  clib_error_t *err;
+
+  none.ip4.as_u32 = ~0;
+  addr = format (0, " %U", format_bgp_addr, &none);
+  err = bgp_cfg_peer (&none, in, &unused, &members, &ranges);
+  if (err)
+    {
+      clib_error_t *e = clib_error_return (0, "in bgp peer-group %v: %U", name,
+					   format_clib_error, err);
+      clib_error_free (err);
+      err = e;
+    }
+  for (u32 i = first; !err && i < vec_len (bm->startup_lines); i++)
+    {
+      u8 *l = bm->startup_lines[i], *g = format (0, "bgp peer-group %v", name);
+      u32 n = vec_len (l), at = 0, end;
+
+      while (memcmp (l + at, addr, vec_len (addr)))
+	at++; /* every line has the address */
+      end = at + vec_len (addr);
+      if (at == sizeof (add) - 1 && !memcmp (l, add, at))
+	g = format (g, "%.*s", n - end, l + end);
+      else
+	g = format (g, " config %.*s%.*s", at - (sizeof (peer) - 1),
+		    l + sizeof (peer) - 1, n - end, l + end);
+      vec_free (l);
+      bm->startup_lines[i] = g;
+      bm->startup_gate = clib_bitmap_set (bm->startup_gate, i, 1);
+    }
+  vec_foreach (m, members)
+    if (!err)
+      {
+	bgp_cfg_add ("bgp peer-group %v member %U", name, format_bgp_addr, m);
+	vec_add1 (*connect, format (0, "bgp peer connect %U", format_bgp_addr, m));
+      }
+  vec_foreach (r, ranges)
+    {
+      if (!err)
+	{
+	  /* <prefix> [limit <n>] */
+	  u32 n = vec_search (*r, ' ');
+	  n = n == ~0 ? vec_len (*r) : n;
+	  bgp_cfg_add ("bgp listen range %.*s peer-group %v%.*s", n, *r, name,
+		       vec_len (*r) - n, *r + n);
+	}
+      vec_free (*r);
+    }
+  vec_foreach (r, unused)
+    vec_free (*r);
+  vec_free (unused);
+  vec_free (ranges);
+  vec_free (members);
+  vec_free (addr);
+  return err;
+}
+
 static clib_error_t *
 bgp_config_fn (vlib_main_t *vm, unformat_input_t *input)
 {
@@ -1024,7 +1120,8 @@ bgp_config_fn (vlib_main_t *vm, unformat_input_t *input)
   /* First pass collects; lines are emitted below in dependency order. */
   ip4_address_t rid = { 0 };
   ip46_address_t paddr, *peer_addrs = 0;
-  unformat_input_t *peers = 0, *evpns = 0;
+  unformat_input_t *peers = 0, *evpns = 0, *groups = 0;
+  u8 **group_names = 0;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -1157,6 +1254,13 @@ bgp_config_fn (vlib_main_t *vm, unformat_input_t *input)
 	      break;
 	  vec_add1 (announces, 0);
 	}
+      else if (unformat (input, "peer-group %v %U", &name,
+			 unformat_vlib_cli_sub_input, &sub))
+	{
+	  vec_add1 (groups, sub);
+	  vec_add1 (group_names, name);
+	  name = 0;
+	}
       else if (unformat (input, "peer %U %U", unformat_bgp_addr, &paddr,
 			 unformat_vlib_cli_sub_input, &sub))
 	{
@@ -1221,9 +1325,12 @@ bgp_config_fn (vlib_main_t *vm, unformat_input_t *input)
       vec_free (*p);
     }
 
+  for (int i = 0; i < vec_len (groups); i++)
+    if ((err = bgp_cfg_peer_group (group_names[i], &groups[i], &connect)))
+      goto done;
   for (int i = 0; i < vec_len (peers); i++)
     {
-      if ((err = bgp_cfg_peer (&peer_addrs[i], &peers[i], &connect)))
+      if ((err = bgp_cfg_peer (&peer_addrs[i], &peers[i], &connect, 0, 0)))
 	goto done;
     }
 
@@ -1254,6 +1361,13 @@ done:
     unformat_free (&peers[i]);
   for (int i = 0; i < vec_len (evpns); i++)
     unformat_free (&evpns[i]);
+  for (int i = 0; i < vec_len (groups); i++)
+    {
+      unformat_free (&groups[i]);
+      vec_free (group_names[i]);
+    }
+  vec_free (groups);
+  vec_free (group_names);
   vec_free (peers);
   vec_free (evpns);
   vec_free (peer_addrs);

@@ -45,6 +45,9 @@ class TestBGPStartupConfig(VppTestCase):
         "vni", "5001", "{", "bd", "101", "encap", "mpls", "label", "1001", "}",
         # loop0 does not exist at startup: pending until the test makes it
         "es", ESI, "{", "interface", "loop0", "}",
+        # its BVI never comes
+        "l3vni", "9000", "{", "bd", "102", "bvi", "loop77", "announce",
+        "10.9.0.0/16", "announce", "2001:db8:9::/48", "announce", "::/0", "}",
         "}",
         "ipv4-unicast", "{",
         "table", "0", "{", "advertise", "off", "}",
@@ -96,6 +99,15 @@ class TestBGPStartupConfig(VppTestCase):
         "in", "prefix-list", "CUST", "in", "community-list", "BLUE",
         "out", "route-policy", "OUT",
         "}",
+        "peer-group", "LEAVES", "{",
+        "remote-as", "65010", "hold-time", "33", "local-pref", "150",
+        "in", "prefix-list", "CUST", "ipv6-unicast", "in", "route-policy", "OUT",
+        "default-originate", "max-ipv4-routes", "77", "ipv4-warning-only",
+        "bfd", "bfd-interval", "200",
+        "member", "10.40.40.5", "member", "2001:db8:40::5",
+        "listen-range", "10.41.0.0/16", "limit", "9",
+        "listen-range", "2001:db8:41::/48",
+        "}",
         "cluster-id", "10.0.0.1",
         "confederation-identifier", "100",
         "confederation-peer", "65003",
@@ -141,6 +153,8 @@ class TestBGPStartupConfig(VppTestCase):
                      "bgp confederation peers 65003",
                      "bgp peer connect 10.40.40.2"):
             self.assertRegex(st, r"applied\s+" + re.escape(line))
+        for p in ("10.9.0.0/16", "2001:db8:9::/48", "::/0"):
+            self.assertIn(f"bgp evpn announce prefix {p} l3vni 9000", st)
 
         t = {x.table_id: x for x in self.vapi.bgp_ipv4_table_dump()}
         self.assertEqual([(i, x.route_map, x.route_map_defined, x.install,
@@ -163,6 +177,39 @@ class TestBGPStartupConfig(VppTestCase):
         self.assertIn("Session: eBGP (passive), local-pref 200, next-hop-self off, "
                       "enforce-first-as off, allowas-in 1", peer)
         self.assertIn("Source: update-source 10.40.40.1", peer)
+
+    def test_04_peer_group(self):
+        """A peer-group { } block: the group with its settings, its members
+        and listen ranges, all before "bgp enable"."""
+        st = self._status()
+        want = ["bgp peer-group LEAVES remote-as 65010 hold-time 33 local-pref 150",
+                "bgp peer-group LEAVES config filter ipv4-unicast in prefix-list CUST",
+                "bgp peer-group LEAVES config filter ipv6-unicast in route-policy OUT",
+                "bgp peer-group LEAVES config ipv6-unicast on",
+                "bgp peer-group LEAVES config default-originate ipv4-unicast",
+                "bgp peer-group LEAVES config bfd on interval 200",
+                "bgp peer-group LEAVES config max-routes 77 warning-only "
+                "ipv4-unicast",
+                "bgp peer-group LEAVES member 10.40.40.5",
+                "bgp peer-group LEAVES member 2001:db8:40::5",
+                "bgp listen range 10.41.0.0/16 peer-group LEAVES limit 9",
+                "bgp listen range 2001:db8:41::/48 peer-group LEAVES",
+                "bgp enable", "bgp peer connect 10.40.40.5"]
+        at = []
+        for w in want:
+            m = re.search(rf"^  applied\s+{re.escape(w)}$", st, re.M)
+            self.assertTrue(m, f"{w}: not applied\n{st}")
+            at.append(m.start())
+        self.assertEqual(at, sorted(at), "wrong order")
+        self.assertNotIn("255.255.255.255", st)
+        p = self.vapi.cli("show bgp peer 10.40.40.5")
+        for w in ("Peer group: LEAVES", "prefix-list CUST", "local-pref 150",
+                  "Max routes (IPv4): 77 (warning-only)", "200 ms x 3"):
+            self.assertIn(w, p)
+        r = {str(x.prefix): (x.peer_group, x.limit)
+             for x in self.vapi.bgp_listen_range_dump()}
+        self.assertEqual(r, {"10.41.0.0/16": ("LEAVES", 9),
+                             "2001:db8:41::/48": ("LEAVES", 0)})
 
     def test_03_policy(self):
         """Lists, route-policies, RPKI, BMP, aggregates, damping, our

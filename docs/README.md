@@ -765,6 +765,12 @@ bgp {
     # ipv6-unicast  extended-nexthop  ttl-security hops 1
     # remove-private-as [all]
   }
+  peer-group LEAVES {           # as peer, but "disable"
+    remote-as 65010
+    in prefix-list CUST
+    member 10.0.0.3
+    listen-range 10.1.0.0/16 limit 100    # dynamic neighbors
+  }
 
   memory-size 256               # MB, BGP heap
   ipv4-maximum-paths 4          # ECMP [relax]; IPv6: ipv6-unicast {
@@ -1128,8 +1134,10 @@ vpp# show bgp peer-groups
   In the API: `bgp_peer_group_add_del`, `bgp_peer_group_setting`,
   `bgp_peer_group_member_add_del`, `bgp_peer_group_dump`,
   `bgp_listen_range_add_del`, `bgp_listen_range_dump`, and `peer_group` and
-  `dynamic` in `bgp_peer_config_details`. There is no startup `peer-group`
-  block yet: put the commands in a VPP startup-config script.
+  `dynamic` in `bgp_peer_config_details`. In
+  `startup.conf`: a `peer-group <name> { }` block, with what a `peer { }` block
+  has, and `member <addr>` and `listen-range <prefix> [limit <n>]`. `bgp enable`
+  waits until it is applied, so no neighbor comes up without its settings.
 
 ### Soft Reconfiguration
 
@@ -1397,7 +1405,8 @@ vpp# bgp evpn announce prefix 192.168.60.0/24 l3vni 9000
   family (`set interface ip6 table` for IPv6), with one path per advertising
   VTEP (ECMP). Each VTEP's router MAC goes into the
   L2 FIB on its tunnel and into a static neighbor entry.
-- **Send:** announced prefixes carry our BVI MAC as the router MAC.
+- **Send:** announced prefixes, IPv4 or IPv6, carry our BVI MAC as the router
+  MAC.
 
 #### EVPN over MPLS
 
@@ -2392,7 +2401,7 @@ The reason is logged and returned by `bgp_get_last_error`.
 | EVPN VNIs | `bgp_evpn_vni_add_del` (originator; route-map keep / set / clear; encapsulation keep / VXLAN / MPLS, label), `bgp_evpn_l3vni_add_del`, `bgp_evpn_vni_dump` (with encapsulation, label, route and drop counts) |
 | EVPN policy | `bgp_evpn_route_map_rt_add_del` (AS2 / AS4 / IPv4 / wildcard RTs, import / export / both), `bgp_evpn_route_map_del`, `bgp_evpn_route_map_dump`, `bgp_evpn_set_import_policy`, `bgp_evpn_set_auto_rt`, `bgp_evpn_set_limits`, `bgp_evpn_set_dup_mac_detection`, `bgp_evpn_get_dup_mac_detection`, `bgp_evpn_dup_mac_dump`, `bgp_evpn_dup_mac_clear` |
 | Multihoming | `bgp_evpn_es_add_del`, `bgp_evpn_es_dump` (DF state, members) |
-| Our EVPN routes | `bgp_evpn_mac_ip_add_del`, `bgp_evpn_imet_add_del`, `bgp_evpn_prefix_add_del`, `bgp_evpn_announce_bd` |
+| Our EVPN routes | `bgp_evpn_mac_ip_add_del`, `bgp_evpn_imet_add_del`, `bgp_evpn_prefix_add_del`, `bgp_evpn_prefix_add_del_v2` (IPv4 or IPv6, 2.7.0), `bgp_evpn_announce_bd` |
 | Routes (2.1.0) | `bgp_route_dump`: IPv4 and IPv6 paths with their attributes and state, by prefix, covered address and peer; or what a peer has from us, or sent before the filters |
 | EVPN routes | `bgp_evpn_route_dump`: paths by VNI, bridge domain, type, MAC, IP, prefix, RD, route target, peer; received, ours or both. `bgp_evpn_rib_dump`: every received route |
 | EVPN state | `bgp_evpn_tunnel_dump`, `bgp_evpn_mac_dump`, `bgp_evpn_fib_prefix_dump` (what is programmed, by VNI or bridge domain), `bgp_evpn_dataplane_summary` (counts) |
@@ -3422,8 +3431,8 @@ vpp# bgp evpn announce prefix 192.168.60.0/24 l3vni 9000
   its own bridge domain. VXLAN only: over MPLS, Type 2 routes give no host
   routes.
 - **Send:** `bgp evpn announce|withdraw prefix` sends a Type 5 route with
-  our BVI MAC as the router MAC and our VTEP as the next hop. Only IPv4
-  prefixes are announced.
+  our BVI MAC as the router MAC and our VTEP as the next hop, for an IPv4 or
+  IPv6 prefix.
 - **Not programmed:** routes without a router MAC (gateway-IP overlay
   index). They are stored and visible in `show bgp l2vpn evpn rib`.
 
