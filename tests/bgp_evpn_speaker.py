@@ -1199,6 +1199,8 @@ class Speaker:
         if c.get("clear"):
             self.rx_eor, self.rx_notifications, self.rx_refreshes = [], [], []
             self.rx_updates = 0
+        if c.get("clear_routes"):  # to see what VPP sends again
+            self.rx_routes.clear()
         return r
 
     def cmd_aux(self, cmd, c):

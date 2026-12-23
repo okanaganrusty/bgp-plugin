@@ -3754,6 +3754,9 @@ bgp_handle_route_refresh (bgp_session_t *session, u16 afi, u8 safi)
       bgp_rib_advertise_all (session);
       bgp_rib6_advertise_all (session);
       bgp_agg_advertise_all (session);
+      for (u8 v6 = 0; v6 < 2; v6++)
+	if (bgp_default_originated (session, v6))
+	  bgp_default_originate_send (session, v6, 1);
     }
   else
     {

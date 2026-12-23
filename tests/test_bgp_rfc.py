@@ -2552,6 +2552,30 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: (c.route(agg) or {}).get("aggregator"), 20,
                       "the aggregate again")
 
+    def test_66_refresh_sends_everything(self):
+        """A ROUTE-REFRESH is answered with every route the peer has from
+        us, the default-originate one too."""
+        cli, c = self.vapi.cli, self.s["c"]
+        own, agg, sub = "100.108.0.0/24", "100.109.0.0/16", "100.109.1.0/24"
+        for add, rm in ((f"bgp peer default-originate {c.ip} ipv4-unicast",
+                         " off"),
+                        (f"bgp announce {own} next-hop {self.VPP_IP}", " del"),
+                        (f"bgp ipv4-unicast aggregate {agg}", " del")):
+            cli(add)
+            self.addCleanup(cli, add + rm)
+        self.announce(sub, names="b", as_path=[65002])
+        want = {"0.0.0.0/0", own, agg, sub}
+
+        def have():
+            return {r["prefix"] for r in c.cmd("received")["routes"]
+                    if r["afi"] == "ipv4"}
+        self.wait_for(lambda: want <= have(), 20, lambda: f"has {have()}")
+        c.cmd("received", clear=True, clear_routes=True)
+        c.cmd("refresh", afi="ipv4")
+        self.wait_for(lambda: ["ipv4", 2] in c.cmd("received")["refreshes"],
+                      20, "no EoRR")
+        self.assertLessEqual(want, have(), "after the refresh")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
