@@ -849,6 +849,7 @@ bgp_rib6_adj_in_set (bgp_session_t *s, bgp_rib6_path_t *a)
   e->as_path = vec_dup (a->as_path);
   e->pass_attrs = vec_dup (a->pass_attrs);
   e->timestamp = vlib_time_now (vlib_get_main ());
+  e->stale = 0;
   bgp_mem_pop_heap (oldheap);
 }
 
@@ -866,6 +867,36 @@ bgp_rib6_adj_in_del (bgp_session_t *s, ip6_address_t *prefix, u8 len,
   pool_put_index (s->adj_rib_in6, p[0]);
   mhash_unset (&s->adj_rib_in6_hash, &k, 0);
   bgp_mem_pop_heap (oldheap);
+}
+
+/* As bgp_adj_rib_in_mark_stale and bgp_adj_rib_in_purge_stale */
+void
+bgp_rib6_adj_in_mark_stale (bgp_session_t *s)
+{
+  bgp_rib6_path_t *e;
+
+  pool_foreach (e, s->adj_rib_in6)
+    e->stale = 1;
+}
+
+void
+bgp_rib6_adj_in_purge_stale (bgp_session_t *s)
+{
+  bgp_rib6_path_t *e;
+  u32 *gone = 0, *i;
+
+  pool_foreach (e, s->adj_rib_in6)
+    if (e->stale)
+      vec_add1 (gone, e - s->adj_rib_in6);
+  vec_foreach (i, gone)
+    {
+      ip6_address_t prefix;
+
+      e = pool_elt_at_index (s->adj_rib_in6, *i);
+      prefix = e->prefix;
+      bgp_rib6_adj_in_del (s, &prefix, e->len, e->path_id);
+    }
+  vec_free (gone);
 }
 
 void

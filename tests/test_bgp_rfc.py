@@ -2726,6 +2726,55 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli(f"bgp peer del {ip}")
         self.assertEqual((on(old), on(loop())), (False, False))
 
+    def test_71_soft_reconfig_gone_routes(self):
+        """clear bgp soft inbound does not bring back a route that the peer did
+        not send again in a route refresh, or in a new session."""
+        cli, b = self.vapi.cli, self.s["b"]
+        self.v6_peers("b")
+        cli(f"bgp peer soft-reconfiguration {b.ip} inbound")
+        self.addCleanup(cli, f"bgp peer soft-reconfiguration {b.ip} inbound no")
+        def nets(i):
+            return f"100.120.{i}.0/24", f"2001:db8:120:{i}::/64"
+        def add(i):
+            self.announce(nets(i)[0], names="b")
+            self.add6("b", nets(i)[1])
+        def have():
+            return [i for i in (1, 2, 3)
+                    if self.paths(nets(i)[0]) and self.paths6(nets(i)[1])]
+        def none(i):
+            return not self.paths(nets(i)[0]) and not self.paths6(nets(i)[1])
+        for i in (1, 2, 3):
+            add(i)
+        self.wait_for(lambda: have() == [1, 2, 3], 20, "not learned")
+        for fam in ("ipv4", "ipv6"):
+            b.cmd("refresh", afi=fam, subtype=1)                  # BoRR
+        add(1)
+        time.sleep(1)
+        for fam in ("ipv4", "ipv6"):
+            b.cmd("refresh", afi=fam, subtype=2)                  # EoRR
+        self.wait_for(lambda: none(2) and none(3), 20, "stale routes kept")
+        cli(f"clear bgp soft {b.ip} inbound")
+        time.sleep(1)
+        self.assertEqual((have(), none(2), none(3)), ([1], True, True))
+
+        # A new session, in which the peer sends 2 only
+        for i in (1, 3):
+            b.cmd("ipv4", op="del", prefix=nets(i)[0])
+            b.cmd("ipv6", op="del", prefix=nets(i)[1])
+        add(1)
+        self.wait_for(lambda: have() == [1], 20, "1 not learned")
+        b.cmd("close")
+        b.cmd("ipv4", op="del", prefix=nets(1)[0])
+        b.cmd("ipv6", op="del", prefix=nets(1)[1])
+        n = b.sessions()
+        cli(f"clear bgp session {b.ip}")
+        b.up(after=n)
+        add(2)
+        self.wait_for(lambda: have() == [2], 20, "2 not learned")
+        cli(f"clear bgp soft {b.ip} inbound")
+        time.sleep(1)
+        self.assertEqual((have(), none(1)), ([2], True))
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

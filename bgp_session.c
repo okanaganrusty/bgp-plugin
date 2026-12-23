@@ -329,6 +329,10 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
       session->conn_state = BGP_CONN_STATE_CLOSED;
       bgp_bfd_session_down (session);
       bgp_mrai_reset (session);
+      /* What the peer sent in this session. The RIB keeps the stale routes of
+       * a graceful restart. */
+      bgp_adj_rib_in_free (session);
+      bgp_rib6_adj_in_free (session);
       {
 	/* A restarting peer's routes stay (stale); otherwise they go with
 	 * the session. Before the capabilities are reset. */

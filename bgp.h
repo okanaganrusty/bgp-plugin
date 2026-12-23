@@ -1646,6 +1646,8 @@ void bgp_store_adj_rib_in (bgp_session_t *session, ip4_address_t *prefix, u8 pre
 void bgp_adj_rib_in_remove (bgp_session_t *session, ip4_address_t *prefix,
 			    u8 prefix_len, u32 path_id);
 void bgp_adj_rib_in_free (bgp_session_t *session);
+void bgp_adj_rib_in_mark_stale (bgp_session_t *session);
+void bgp_adj_rib_in_purge_stale (bgp_session_t *session);
 bgp_evpn_route_map_t *bgp_route_map_find (u8 *name);
 bgp_evpn_route_map_t *bgp_vni_route_map (bgp_vni_bd_map_t *map);
 int bgp_evpn_rt_import_match (bgp_ext_community_t *rts, u32 vni);
@@ -2026,6 +2028,8 @@ void bgp_rib6_adj_in_set (bgp_session_t *s, bgp_rib6_path_t *a);
 void bgp_rib6_adj_in_del (bgp_session_t *s, ip6_address_t *prefix, u8 len,
 			  u32 path_id);
 void bgp_rib6_adj_in_free (bgp_session_t *s);
+void bgp_rib6_adj_in_mark_stale (bgp_session_t *s);
+void bgp_rib6_adj_in_purge_stale (bgp_session_t *s);
 u32 bgp_rib6_soft_in (bgp_session_t *s, bgp_peer_config_t *peer,
 		      u32 *skipped);
 bgp_rib6_key_t *bgp_rib6_take_networks (void);

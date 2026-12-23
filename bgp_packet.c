@@ -1365,9 +1365,15 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
             if (afi == BGP_AFI_L2VPN && safi == BGP_SAFI_EVPN)
               bgp_evpn_rib_mark_peer_stale (&session->remote_addr);
             else if (afi == BGP_AFI_IPV4 && safi == BGP_SAFI_UNICAST)
-              bgp_rib_mark_peer_stale (session->session_index);
+              {
+                bgp_rib_mark_peer_stale (session->session_index);
+                bgp_adj_rib_in_mark_stale (session);
+              }
             else if (afi == BGP_AFI_IPV6 && safi == BGP_SAFI_UNICAST)
-              bgp_rib6_mark_peer_stale (session->session_index);
+              {
+                bgp_rib6_mark_peer_stale (session->session_index);
+                bgp_rib6_adj_in_mark_stale (session);
+              }
           }
         else if (subtype == BGP_RR_EORR)
           {
@@ -1376,9 +1382,15 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
             if (afi == BGP_AFI_L2VPN && safi == BGP_SAFI_EVPN)
               n = bgp_evpn_rib_purge_peer_stale (&session->remote_addr);
             else if (afi == BGP_AFI_IPV4 && safi == BGP_SAFI_UNICAST)
-              n = bgp_rib_purge_peer_stale (session->session_index);
+              {
+                n = bgp_rib_purge_peer_stale (session->session_index);
+                bgp_adj_rib_in_purge_stale (session);
+              }
             else if (afi == BGP_AFI_IPV6 && safi == BGP_SAFI_UNICAST)
-              n = bgp_rib6_purge_peer_stale (session->session_index);
+              {
+                n = bgp_rib6_purge_peer_stale (session->session_index);
+                bgp_rib6_adj_in_purge_stale (session);
+              }
             vlib_log_info (bgp_get_main ()->log_class,
                            "Enhanced route refresh from %U done: %u stale "
                            "route(s) removed",

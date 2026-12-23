@@ -2407,6 +2407,7 @@ bgp_store_adj_rib_in (bgp_session_t *session, ip4_address_t *prefix, u8 prefix_l
 	}
   if (entry && bgp_rib_attrs_equal (entry, a))
     {
+      entry->flags &= ~BGP_RIB_FLAG_STALE;
       bgp_mem_pop_heap (oldheap);
       return; /* re-sent unchanged: it keeps its age */
     }
@@ -2476,6 +2477,36 @@ bgp_adj_rib_in_remove (bgp_session_t *session, ip4_address_t *prefix, u8 prefix_
   vec_free (entry->pass_attrs);
   pool_put (session->adj_rib_in, entry);
   bgp_mem_pop_heap (oldheap);
+}
+
+/* Enhanced route refresh, as for the RIB: BoRR marks what is stored, a route
+ * sent again loses the mark, EoRR removes the rest. The marks are separate
+ * from those of the RIB, which does not have the routes a policy refused. */
+void
+bgp_adj_rib_in_mark_stale (bgp_session_t *session)
+{
+  bgp_rib_entry_t *entry;
+
+  pool_foreach (entry, session->adj_rib_in)
+    entry->flags |= BGP_RIB_FLAG_STALE;
+}
+
+void
+bgp_adj_rib_in_purge_stale (bgp_session_t *session)
+{
+  bgp_rib_entry_t *entry;
+  u32 *gone = 0, *i;
+
+  pool_foreach (entry, session->adj_rib_in)
+    if (entry->flags & BGP_RIB_FLAG_STALE)
+      vec_add1 (gone, entry - session->adj_rib_in);
+  vec_foreach (i, gone)
+    {
+      entry = pool_elt_at_index (session->adj_rib_in, *i);
+      bgp_adj_rib_in_remove (session, &entry->prefix, entry->prefix_len,
+			     entry->path_id);
+    }
+  vec_free (gone);
 }
 
 void
