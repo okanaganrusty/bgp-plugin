@@ -2702,6 +2702,30 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         attach(loops[0], " del")
         self.wait_for(lambda: not es(), 20, "ES routes not withdrawn")
 
+    def test_70_gtsm_any_interface(self):
+        """The GTSM check does not depend on the route to the peer: it is on
+        every interface, also a new one, and off with the last peer."""
+        cli = self.vapi.cli
+        def loop():
+            i = cli("create loopback interface").strip()
+            self.addCleanup(self._cli_quiet, f"delete loopback interface intfc {i}")
+            return i
+        def on(i):
+            return "bgp-gtsm" in cli(f"show interface {i} features")
+        ip, old = "10.62.0.1", loop()
+        cli(f"ip route add {ip}/32 via 10.39.39.3")
+        self.addCleanup(cli, f"ip route del {ip}/32 via 10.39.39.3")
+        cli(f"bgp peer add remote {ip} remote-as 65002 mode passive")
+        self.addCleanup(self._cli_quiet, f"bgp peer del {ip}")
+        cli(f"bgp peer ttl-security {ip} hops 2")
+        new = loop()
+        self.assertEqual((on(old), on(new)), (True, True))
+        cli(f"delete loopback interface intfc {new}")
+        cli(f"bgp peer ttl-security {ip} hops 3")
+        self.assertTrue(on(old))
+        cli(f"bgp peer del {ip}")
+        self.assertEqual((on(old), on(loop())), (False, False))
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

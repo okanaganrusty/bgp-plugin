@@ -1754,8 +1754,8 @@ Cease NOTIFICATION. A received one is logged and shown by `show bgp peer`.
 
 **GTSM (RFC 5082).** `bgp peer ttl-security <ip> hops <n>` drops TCP
 port-179 packets from the peer that arrive with a TTL below 256 − n (node
-`bgp-gtsm` on the ip4-unicast arc of the interface towards the peer, counter
-in `show errors`). VPP's TCP sends with TTL 255.
+`bgp-gtsm` on the ip4-local arc of every interface, so it does not depend on
+the route to the peer; IPv6: `bgp-gtsm6`, ip6-local; counter in `show errors`). VPP's TCP sends with TTL 255.
 
 **Confederations (RFC 5065).** `bgp confederation identifier <asn>` and
 `bgp confederation peers <asn>...`; `bgp local-as` is the member AS. A peer

@@ -4,8 +4,10 @@
  * bgp peer ttl-security <addr> hops <n>|off: TCP segments from the peer to
  * or from port 179 must arrive with a TTL of at least 256 - n (255 for a
  * directly connected peer); others are dropped before they reach TCP, by
- * the bgp-gtsm (IPv6: bgp-gtsm6) node on the ip4-unicast arc of the interface towards the peer
- * (counted in "show errors"). We send with TTL 255: VPP's TCP always does.
+ * the bgp-gtsm (IPv6: bgp-gtsm6) node (counted in "show errors"). It is on the
+ * ip4-local arc of every interface: a packet with the peer's address can come
+ * in on any of them, and only packets for us get there. We send with TTL 255:
+ * VPP's TCP always does.
  *
  * The node reads bgp_get_main ()->gtsm_min_ttl (source address -> minimum TTL); it
  * is changed only with the workers stopped (bgp_main_thread_lock). For IPv6
@@ -14,7 +16,6 @@
 
 #include <bgp_evpn/bgp.h>
 #include <vnet/feature/feature.h>
-#include <vnet/fib/fib_table.h>
 #include <vnet/tcp/tcp_packet.h>
 
 #define foreach_bgp_gtsm_error                                                \
@@ -121,29 +122,50 @@ bgp_gtsm_inline (vlib_main_t *vm, vlib_node_runtime_t *node, vlib_frame_t *frame
     .next_nodes = { [0] = "error-drop" },                                     \
   };                                                                          \
   VNET_FEATURE_INIT (id##_feature, static) = {                                \
-    .arc_name = ip "-unicast",                                                \
+    .arc_name = ip "-local",                                                  \
     .node_name = node_str,                                                    \
-    .runs_before = VNET_FEATURES (ip "-lookup"),                              \
+    .runs_before = VNET_FEATURES (ip "-local-end-of-arc"),                    \
   }
 
 BGP_GTSM_NODE (bgp_gtsm, "bgp-gtsm", "ip4", 0);
 BGP_GTSM_NODE (bgp_gtsm6, "bgp-gtsm6", "ip6", 1);
 
-/* The node on an interface, counted per peer using it */
 static void
-bgp_gtsm_if (u32 sw_if_index, u8 is_ip4, int add)
+bgp_gtsm_if (u32 sw_if_index, u8 is_ip4, u8 on)
+{
+  vnet_feature_enable_disable (is_ip4 ? "ip4-local" : "ip6-local",
+			       is_ip4 ? "bgp-gtsm" : "bgp-gtsm6", sw_if_index, on,
+			       0, 0);
+}
+
+/* A peer more (or less) of the family with GTSM: the first turns the node on */
+static void
+bgp_gtsm_count (u8 is_ip4, int add)
 {
   bgp_main_t *bm = bgp_get_main ();
-  u32 **refs = is_ip4 ? &bm->gtsm_if_refs : &bm->gtsm6_if_refs;
-  const char *arc = is_ip4 ? "ip4-unicast" : "ip6-unicast";
-  const char *node = is_ip4 ? "bgp-gtsm" : "bgp-gtsm6";
+  u32 *n = &bm->gtsm_peers[!is_ip4];
+  vnet_sw_interface_t *si;
 
-  vec_validate (*refs, sw_if_index);
-  if (add && (*refs)[sw_if_index]++ == 0)
-    vnet_feature_enable_disable (arc, node, sw_if_index, 1, 0, 0);
-  else if (!add && (*refs)[sw_if_index] && --(*refs)[sw_if_index] == 0)
-    vnet_feature_enable_disable (arc, node, sw_if_index, 0, 0, 0);
+  *n += add ? 1 : -1;
+  if (*n != (add ? 1 : 0))
+    return;
+  pool_foreach (si, vnet_get_main ()->interface_main.sw_interfaces)
+    bgp_gtsm_if (si->sw_if_index, is_ip4, add);
 }
+
+/* New interfaces get it too. A deleted one loses it: its index is reused. */
+static clib_error_t *
+bgp_gtsm_interface_add_del (vnet_main_t *vnm, u32 sw_if_index, u32 is_add)
+{
+  bgp_main_t *bm = bgp_get_main ();
+
+  for (int is_ip4 = 0; is_ip4 < 2; is_ip4++)
+    if (bm->gtsm_peers[!is_ip4])
+      bgp_gtsm_if (sw_if_index, is_ip4, is_add != 0);
+  return 0;
+}
+
+VNET_SW_INTERFACE_ADD_DEL_FUNCTION (bgp_gtsm_interface_add_del);
 
 /* min_ttl 0: forget the peer */
 static void
@@ -182,30 +204,21 @@ clib_error_t *
 bgp_gtsm_set (bgp_peer_config_t *peer, u32 hops)
 {
   u8 is_ip4 = ip46_address_is_ip4 (&peer->remote_addr);
-  u32 sw_if_index = ~0;
 
   if (hops > 254)
     return clib_error_return (0, "hops: 1 to 254");
-  if (hops)
-    {
-      sw_if_index = bgp_addr_egress (&peer->remote_addr);
-      if (sw_if_index == ~0)
-	return clib_error_return (0, "no route to %U", format_bgp_addr,
-				  &peer->remote_addr);
-    }
 
   bgp_main_thread_lock ();
   if (peer->gtsm_hops)
     {
       bgp_gtsm_min_ttl (&peer->remote_addr, 0);
-      bgp_gtsm_if (peer->gtsm_sw_if_index, is_ip4, 0);
+      bgp_gtsm_count (is_ip4, 0);
     }
   peer->gtsm_hops = hops;
-  peer->gtsm_sw_if_index = sw_if_index;
   if (hops)
     {
       bgp_gtsm_min_ttl (&peer->remote_addr, 256 - hops);
-      bgp_gtsm_if (sw_if_index, is_ip4, 1);
+      bgp_gtsm_count (is_ip4, 1);
     }
   bgp_main_thread_unlock ();
   return 0;

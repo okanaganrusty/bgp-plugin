@@ -679,7 +679,6 @@ typedef struct
   u8 local_as_dual;         /* local-as: our real AS after it on output */
   u32 mrai;                 /* MinRouteAdvertisementInterval, s, 0: off */
   u8 local_as_prepend_in;   /* local-as: put it on received paths */
-  u32 gtsm_sw_if_index;
   bgp_tcp_key_t *tcp_keys;  /* one MD5 key, or TCP-AO keys, oldest first */
   u8 *shutdown_rx;          /* ... and last received */
   u8 ext_nexthop;           /* RFC 8950: offer IPv4 with IPv6 next hops */
@@ -1509,7 +1508,6 @@ typedef struct
   fib_source_t ipv4_fib_source; /* of the IPv4 unicast routes we install */
   uword *gtsm_min_ttl; /* GTSM: peer address -> minimum TTL */
   bgp_gtsm6_t *gtsm6;  /* ... of the IPv6 peers */
-  u32 *gtsm6_if_refs;
   u32 confed_id;       /* RFC 5065 confederation identifier, 0: none */
   bgp_aggregate_t *aggregates;
   /* TCP clients (bgp_tcpc.c): RPKI caches, BMP stations */
@@ -1539,7 +1537,7 @@ typedef struct
   bgp_damp_t *damps;
   mhash_t damp_hash;
   u32 *confed_peers;   /* member ASes of the confederation (not ours) */
-  u32 *gtsm_if_refs;   /* GTSM peers per interface (feature on) */
+  u32 gtsm_peers[2];   /* peers with GTSM, IPv4 and IPv6: the node is on */
   u8 *shutdown_msg; /* RFC 9003: for the next Administrative Shutdown or
 		     * Reset we send (set by the CLI around the call) */
   /* IPv6 unicast (bgp_rib6.c) */
