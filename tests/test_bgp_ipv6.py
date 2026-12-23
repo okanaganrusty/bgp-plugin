@@ -889,13 +889,23 @@ class TestBGPIpv6(VppState, VppTestCase):
             def path(n):
                 """The path by API; the CLI must show the same times."""
                 ip = self.PEERS[n][0]
-                r = [x for x in self.vapi.bgp_route_dump(
-                        afi_safi=V6 if v6 else V4, use_prefix=True, prefix=p, peer=ip)]
-                if not r:
-                    return None
-                row, = [ln.split() for ln in self.cli(
-                    f"show bgp rib {fam} peer {ip}").splitlines()
-                    if ln.split()[:1] == [p]]
+
+                def dump():
+                    return [x for x in self.vapi.bgp_route_dump(
+                        afi_safi=V6 if v6 else V4, use_prefix=True, prefix=p,
+                        peer=ip)]
+                r = dump()
+                for _ in range(5):
+                    if not r:
+                        return None
+                    row = [ln.split() for ln in self.cli(
+                        f"show bgp rib {fam} peer {ip}").splitlines()
+                        if ln.split()[:1] == [p]]
+                    # An UPDATE handled in between: read both again
+                    was, r = r, dump()
+                    if row and r and r[0].installed == was[0].installed:
+                        break
+                row, = row
                 near(row[7], r[0].age)
                 if r[0].installed:
                     near(row[8], r[0].installed_for)
