@@ -1413,14 +1413,18 @@ bgp_tx_evt (void *arg)
 {
   bgp_session_t *session =
     bgp_session_by_handle ((session_handle_t) pointer_to_uword (arg));
-  if (session)
-    bgp_session_tx_flush (session);
+  if (!session)
+    return;
+  /* The fifo notifies once, until this is reset */
+  if (session->tx_fifo)
+    svm_fifo_reset_has_deq_ntf (session->tx_fifo);
+  bgp_session_tx_flush (session);
 }
 
 int
 bgp_app_tx_callback (session_t *s)
 {
-  /* Armed by bgp_session_tx_flush / bgp_send_message when bytes are queued */
+  /* Armed by bgp_tx_enqueue when not everything fitted */
   bgp_post (bgp_tx_evt, uword_to_pointer (session_handle (s), void *));
   return 0;
 }

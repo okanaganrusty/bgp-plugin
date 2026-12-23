@@ -30,6 +30,10 @@ bgp_tx_enqueue (bgp_session_t *session, u8 *data, u32 len)
   u32 n = clib_min (len, svm_fifo_max_enqueue_prod (f));
   int rv;
 
+  /* The rest goes when the fifo is empty (bgp_tx_evt). Asked for before the
+   * fifo is filled: a worker may drain it at once. */
+  if (n < len)
+    svm_fifo_add_want_deq_ntf (f, SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
   if (!n)
     return 0;
   rv = svm_fifo_enqueue (f, n, data);
@@ -76,8 +80,6 @@ bgp_session_tx_flush (bgp_session_t *session)
       vec_delete (session->tx_pending, session->tx_pending_off, 0);
       session->tx_pending_off = 0;
     }
-  svm_fifo_add_want_deq_ntf (session->tx_fifo,
-			     SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
   return 1;
 }
 
@@ -114,8 +116,6 @@ bgp_send_message (bgp_session_t *session, u8 *data, u32 len)
   session->tx_backlog_peak =
     clib_max (session->tx_backlog_peak,
 	      vec_len (session->tx_pending) - session->tx_pending_off);
-  svm_fifo_add_want_deq_ntf (session->tx_fifo,
-			     SVM_FIFO_WANT_DEQ_NOTIF_IF_EMPTY);
   return 0;
 }
 

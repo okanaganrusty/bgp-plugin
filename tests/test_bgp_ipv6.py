@@ -1148,6 +1148,24 @@ class TestBGPIpv6(VppState, VppTestCase):
         self.paths(own, 300)
         self.wait_for(lambda: not self.limits()["low"], 30, "still low")
 
+    def test_90_large_table_send_rate(self):
+        """A table larger than the tx fifo goes out as fast as TCP takes it,
+        not one fifo (64 KB) a second."""
+        a, b = self.s["a"], self.s["b"]
+        blk = dict(start=0x100000, count=10000)      # about 700 KB from VPP
+        a.cmd("ipv6s", op="add", nexthop=self.ADDR6["a"], **blk)
+        self.addCleanup(a.cmd, "ipv6s", op="del", **blk)
+        def all_there():
+            return sum(r["afi"] == "ipv6" for r in
+                       b.cmd("received")["routes"]) >= blk["count"]
+        self.wait_for(all_there, 60, "routes not passed on")
+        n = b.sessions()
+        self.cli(f"clear bgp session {b.ip}")
+        b.up(n)
+        t = time.time()
+        self.wait_for(all_there, 60, "routes not sent to the new session")
+        self.assertLess(time.time() - t, 6, "sent too slowly")
+
 
 if __name__ == "__main__":
     unittest.main(testRunner=VppTestRunner)
