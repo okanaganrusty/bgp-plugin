@@ -199,6 +199,7 @@ hidden visibility with explicit exports" (9c6b61f4b) libvnet exports only
 | `mpls_tunnel_export_api.patch` | Exports the L2 MPLS tunnel API (`vnet_mpls_tunnel_create`, `_path_add`, `_get_index`, `_del`, `mpls_tunnel_get`, `fib_path_ext_list_flush`, `bd_add_member`, `bd_remove_member`). | **The build stops**, as above. |
 | `fib_export_query_api.patch` | Exports the FIB queries (`fib_entry_get_best_source`, `fib_entry_encode`, `fib_entry_is_resolved`, `fib_table_get_less_specific`). | **The build stops**, as above. |
 | `bfd_export_session_api.patch` | Exports the BFD session API (`bfd_udp_add_session`, `bfd_udp_del_session`, `bfd_main`), which is in the bfd plugin on 27.02. | The plugin builds, but **`bgp peer bfd` is refused**: no BFD for BGP sessions. |
+| `bfd_export_session_change_api.patch` | Exports `bfd_udp_mod_session` and `bfd_udp_session_set_flags` too. | BFD works, but **new timers and `bfd off` close the BGP session** at the peer. |
 
 `./run_tests.sh` applies the same patch set before it builds, so the
 tests run what the image build compiles.
@@ -1560,6 +1561,10 @@ peer is Established too (its first UPDATE or End-of-RIB, or 5 s); a peer
 that does not bring BFD up within 10 s does not run it for that session.
 VPP v26.10 has BFD in vnet and tells BGP about changes; from v27.02 BFD is a
 plugin, and BGP checks it every 100 ms. `show bgp peer` shows the BFD state.
+New timers and `off` leave the BGP session up: the peer is told that BFD is
+turned off (AdminDown, for about 5 s) before our BFD session is deleted. When
+the peer turns it off, we stop using BFD until the next BGP session, or until
+`bgp peer bfd <ip> on` again.
 
 **Graceful Restart, helper (RFC 4724).** On by default; `bgp peer
 graceful-restart <ip> on|off [restart-time <s>] [stale-time <s>]`. VPP

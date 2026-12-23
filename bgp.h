@@ -858,6 +858,8 @@ typedef struct bgp_session_t_
   u32 tx_pending_off;   /* first byte of tx_pending not yet sent */
   /* BFD (bgp_bfd.c) */
   u8 bfd_state;         /* BGP_BFD_* */
+  u8 bfd_stop;          /* being turned off: bgp_bfd_stop_step */
+  f64 bfd_stop_at;      /* its next step */
   u8 bfd_owned;         /* we created the BFD session */
   u32 bfd_sw_if_index;
   ip46_address_t bfd_local;

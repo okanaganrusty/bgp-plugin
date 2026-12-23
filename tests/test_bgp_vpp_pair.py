@@ -488,6 +488,38 @@ class PairTests(VppPair):
                       10, "VPP-A: BFD not up again")
         self.check_l2_traffic(0x17)
 
+    def test_18_bfd_change(self):
+        """New BFD timers, and BFD turned off on one side, keep the BGP session;
+        the other side stops using BFD, and it comes back when turned on."""
+        self.a.cli(f"clear bgp session {self.b.ip}")
+        self.wait_converged(60)
+        bfd = lambda n: n.cli(f"show bgp peer {n.peer.ip}")
+        def turn_on():
+            for n in self.nodes:
+                n.cli(f"bgp peer bfd {n.peer.ip} on interval 100 multiplier 3")
+            for n in self.nodes:
+                self.wait_for(lambda: "BFD: up," in bfd(n), 12, f"{n}: BFD not up")
+        def stays_up(secs, what):
+            end = time.time() + secs
+            while time.time() < end:
+                for n in self.nodes:
+                    self.assertEqual(n.session_state(), "Established", f"{n}: {what}")
+                time.sleep(0.1)
+        for n in self.nodes:
+            self.addCleanup(n.cli, f"bgp peer bfd {n.peer.ip} off")
+        turn_on()
+        self.a.cli(f"bgp peer bfd {self.b.ip} on interval 200 multiplier 4")
+        stays_up(3, "after new timers")
+        self.assertIn("BFD: up,", bfd(self.a))
+        self.a.cli(f"bgp peer bfd {self.b.ip} off")
+        stays_up(10, "after BFD off")
+        self.assertIn("no answer from the peer", bfd(self.b))
+        for n in self.nodes:
+            self.assertNotIn(str(n.peer.ip), n.cli("show bfd sessions"),
+                             f"{n}: BFD session not deleted")
+        turn_on()
+        self.check_l2_traffic(0x18)
+
 
 class TestBGPVppPairEbgp(PairTests, VppTestCase):
     """Two VPPs peering over eBGP"""

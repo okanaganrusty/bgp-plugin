@@ -23,6 +23,11 @@
  * bgp-process polls the state every 100 ms while some peer uses BFD.
  * Without BFD "bfd on" is refused.
  *
+ * "bfd off" must not look like a failure to the peer, which would close the
+ * BGP session. So the peer is told (AdminDown, RFC 5880 6.8.16) before our
+ * session is deleted: see bgp_bfd_stop_step. When the peer tells us, we stop
+ * using BFD too. New timers change the running session.
+ *
  * BGP thread (main thread) only.
  */
 
@@ -44,9 +49,16 @@ typedef vnet_api_error_t (*bgp_bfd_add_fn) (bool, u32, const ip46_address_t *,
 					    u8, u8, u32, u8);
 typedef vnet_api_error_t (*bgp_bfd_del_fn) (bool, u32, const ip46_address_t *,
 					    const ip46_address_t *);
+typedef vnet_api_error_t (*bgp_bfd_mod_fn) (bool, u32, const ip46_address_t *,
+					    const ip46_address_t *, u32, u32, u8);
+typedef vnet_api_error_t (*bgp_bfd_flags_fn) (vlib_main_t *, bool, u32,
+					      const ip46_address_t *,
+					      const ip46_address_t *, u8);
 
 static bgp_bfd_add_fn bgp_bfd_add;
 static bgp_bfd_del_fn bgp_bfd_del;
+static bgp_bfd_mod_fn bgp_bfd_mod;     /* these two may be missing: 27.02 */
+static bgp_bfd_flags_fn bgp_bfd_flags; /* without our patch */
 static bfd_main_t *bgp_bfd_main;
 
 extern vlib_node_registration_t bgp_process_node;
@@ -71,6 +83,8 @@ bgp_bfd_available (void)
     {
       bgp_bfd_add = bfd_udp_add_session;
       bgp_bfd_del = bfd_udp_del_session;
+      bgp_bfd_mod = bfd_udp_mod_session;
+      bgp_bfd_flags = bfd_udp_session_set_flags;
       bgp_bfd_main = &bfd_main;
       bfd_register_listener (bgp_bfd_listener);
     }
@@ -81,6 +95,10 @@ bgp_bfd_available (void)
 					    "bfd_udp_add_session");
       bgp_bfd_del = vlib_get_plugin_symbol ("bfd_plugin.so",
 					    "bfd_udp_del_session");
+      bgp_bfd_mod = vlib_get_plugin_symbol ("bfd_plugin.so",
+					    "bfd_udp_mod_session");
+      bgp_bfd_flags = vlib_get_plugin_symbol ("bfd_plugin.so",
+					      "bfd_udp_session_set_flags");
       if (bgp_bfd_add && bgp_bfd_del)
 	bgp_bfd_main = vlib_get_plugin_symbol ("bfd_plugin.so", "bfd_main");
     }
@@ -121,6 +139,50 @@ bgp_bfd_in_use (void)
   return 0;
 }
 
+/* Delete the VPP session, if it is ours */
+static void
+bgp_bfd_delete (bgp_session_t *s)
+{
+  if (s->bfd_owned && bgp_bfd_available ())
+    bgp_bfd_del (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr);
+  s->bfd_owned = 0;
+  s->bfd_stop = 0;
+}
+
+#define BGP_BFD_SLOW_US 1000000
+
+/* "bfd off" with BFD up. VPP sends AdminDown up to a second after it is set,
+ * by when a peer with fast timers has already found us gone. So:
+ *  1  intervals of 1 s, and time for the peer to take them. Both ways: VPP
+ *     looks at our transmit interval only when the receive one changes too.
+ *  2  AdminDown, and time for the peer to hear it
+ *  3  delete */
+static void
+bgp_bfd_stop_step (bgp_session_t *s, f64 now)
+{
+  bgp_peer_config_t *peer = bgp_peer_lookup (&s->remote_addr);
+  u32 us = peer ? clib_max (peer->bfd_interval_ms * 1000, BGP_BFD_SLOW_US) : 0;
+
+  if (s->bfd_stop && now < s->bfd_stop_at)
+    return;
+  if (s->bfd_stop == 0 && bgp_bfd_mod && bgp_bfd_flags && peer &&
+      !bgp_bfd_mod (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr,
+		    us, us, clib_max (peer->bfd_multiplier, 3)))
+    {
+      s->bfd_stop = 1;
+      s->bfd_stop_at = now + 2 + peer->bfd_interval_ms * 2e-3;
+    }
+  else if (s->bfd_stop == 1 && peer &&
+	   !bgp_bfd_flags (vlib_get_main (), 0, s->bfd_sw_if_index, &s->bfd_local,
+			   &s->remote_addr, 0 /* AdminDown */))
+    {
+      s->bfd_stop = 2;
+      s->bfd_stop_at = now + 3 + peer->bfd_interval_ms * 2e-3;
+    }
+  else
+    bgp_bfd_delete (s);
+}
+
 /* Session Established: start BFD to the peer, if configured. */
 void
 bgp_bfd_session_up (bgp_session_t *s)
@@ -145,6 +207,8 @@ bgp_bfd_session_up (bgp_session_t *s)
       return;
     }
   us = peer->bfd_interval_ms * 1000;
+  if (s->bfd_stop) /* turned off a moment ago */
+    bgp_bfd_delete (s);
   rv = bgp_bfd_add (0, sw_if_index, &s->local_addr, &s->remote_addr, us, us,
 		    peer->bfd_multiplier, 0, 0, 0);
   if (rv && rv != VNET_API_ERROR_BFD_EEXIST)
@@ -180,13 +244,8 @@ bgp_bfd_session_established (bgp_session_t *s)
 void
 bgp_bfd_session_down (bgp_session_t *s)
 {
-  if (s->bfd_state == BGP_BFD_NONE)
-    return;
-  if (s->bfd_state != BGP_BFD_PENDING && s->bfd_state != BGP_BFD_NO_ANSWER &&
-      s->bfd_owned && bgp_bfd_available ())
-    bgp_bfd_del (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr);
+  bgp_bfd_delete (s);
   s->bfd_state = BGP_BFD_NONE;
-  s->bfd_owned = 0;
 }
 
 /* bgp-process: follow each BFD session; Up -> Down closes the BGP session. */
@@ -200,6 +259,8 @@ bgp_bfd_poll (void)
 
   bgp_foreach_session (s)
     {
+      if (s->bfd_stop)
+	bgp_bfd_stop_step (s, now);
       if (s->bfd_state == BGP_BFD_PENDING &&
 	  s->state == BGP_STATE_ESTABLISHED &&
 	  (s->rx_update_seen || now - s->established_time >= 5.0))
@@ -226,6 +287,19 @@ bgp_bfd_poll (void)
 	    vlib_log_info (bm->log_class, "Peer %U: BFD up",
 			   format_bgp_addr, &s->remote_addr);
 	  s->bfd_state = BGP_BFD_UP;
+	}
+      else if (s->bfd_state == BGP_BFD_UP &&
+	       bs->local_state == BFD_STATE_down &&
+	       bs->remote_state == BFD_STATE_admin_down)
+	{
+	  /* RFC 5882 3.2: not a failure. Deleted, so that VPP forwards to the
+	   * peer again. */
+	  vlib_log_notice (bm->log_class,
+			   "Peer %U: the peer turned BFD off: not used for "
+			   "this session",
+			   format_bgp_addr, &s->remote_addr);
+	  bgp_bfd_session_down (s);
+	  s->bfd_state = BGP_BFD_NO_ANSWER;
 	}
       else if (s->bfd_state == BGP_BFD_UP &&
 	       bs->local_state == BFD_STATE_down)
@@ -264,16 +338,27 @@ bgp_ctl_peer_bfd (ip46_address_t *addr, u8 on, u32 interval_ms, u8 multiplier)
 
   bgp_main_thread_lock ();
   s = bgp_session_find_by_peer (addr);
-  /* New timers apply to a new BFD session */
-  if (s)
-    bgp_bfd_session_down (s);
   peer->bfd = on;
   if (interval_ms)
     peer->bfd_interval_ms = interval_ms;
   if (multiplier)
     peer->bfd_multiplier = multiplier;
-  if (s && on && s->state == BGP_STATE_ESTABLISHED)
-    bgp_bfd_session_up (s);
+  if (s && s->bfd_state == BGP_BFD_UP && !on && s->bfd_owned)
+    {
+      s->bfd_state = BGP_BFD_NONE;
+      bgp_bfd_stop_step (s, vlib_time_now (vlib_get_main ()));
+    }
+  else if (s && s->bfd_state == BGP_BFD_UP && on && s->bfd_owned && bgp_bfd_mod &&
+	   !bgp_bfd_mod (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr,
+			 peer->bfd_interval_ms * 1000, peer->bfd_interval_ms * 1000,
+			 peer->bfd_multiplier))
+    ; /* new timers for the running session */
+  else if (s && (on || !s->bfd_stop))
+    {
+      bgp_bfd_session_down (s);
+      if (on && s->state == BGP_STATE_ESTABLISHED)
+	bgp_bfd_session_up (s);
+    }
   bgp_main_thread_unlock ();
   return 0;
 }

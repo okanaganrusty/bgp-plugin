@@ -1,0 +1,29 @@
+Subject: [PATCH] bfd: export the functions that change a session
+
+The BGP plugin gives a running BFD session new timers, and sets it AdminDown
+before it deletes it, so that the peer does not take that for a failure.
+Export bfd_udp_mod_session and bfd_udp_session_set_flags. Applied after
+bfd_export_session_api.patch.
+---
+diff --git a/src/plugins/bfd/bfd_api.h b/src/plugins/bfd/bfd_api.h
+index 631c491c9..b13108980 100644
+--- a/src/plugins/bfd/bfd_api.h
++++ b/src/plugins/bfd/bfd_api.h
+@@ -50,7 +50,7 @@ vnet_api_error_t bfd_udp_upd_session (bool multihop, u32 sw_if_index,
+ /**
+  * @brief modify existing session
+  */
+-vnet_api_error_t bfd_udp_mod_session (bool multihop, u32 sw_if_index,
++__clib_export vnet_api_error_t bfd_udp_mod_session (bool multihop, u32 sw_if_index,
+ 				      const ip46_address_t *local_addr,
+ 				      const ip46_address_t *peer_addr,
+ 				      u32 desired_min_tx_usec,
+@@ -67,7 +67,7 @@ __clib_export vnet_api_error_t bfd_udp_del_session (bool multihop, u32 sw_if_ind
+ /**
+  * @brief set session admin down/up
+  */
+-vnet_api_error_t bfd_udp_session_set_flags (vlib_main_t *vm, bool multihop,
++__clib_export vnet_api_error_t bfd_udp_session_set_flags (vlib_main_t *vm, bool multihop,
+ 					    u32 sw_if_index,
+ 					    const ip46_address_t *local_addr,
+ 					    const ip46_address_t *peer_addr,

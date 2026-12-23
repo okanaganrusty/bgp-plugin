@@ -49,6 +49,7 @@ What each one is for, and what the plugin loses without it: docs/README.md,
 | `mpls_tunnel_export_api.patch` | | ✓ | Exports the L2 MPLS tunnel API, `fib_path_ext_list_flush`, `bd_add_member` and `bd_remove_member` for EVPN over MPLS. The build fails without it. |
 | `fib_export_query_api.patch` | | ✓ | Exports the FIB queries for next-hop tracking and static route redistribution. The build fails without it. |
 | `bfd_export_session_api.patch` | | ✓ | Exports the BFD session API from the bfd plugin. Without it `bgp peer bfd` is refused. |
+| `bfd_export_session_change_api.patch` | | ✓ | Exports the functions that change a BFD session. Without it new BFD timers and `bgp peer bfd <ip> off` close the BGP session at the peer. |
 | `bd_export_ip_mac_api.patch` | | ✓ | Exports `bd_add_del_ip_mac` and `bd_set_flags` for ARP/ND suppression. Without it `arp-suppress` is refused. |
 
 The plugin also uses VPP's own `vxlan` and `bfd` plugins (build them too) and
