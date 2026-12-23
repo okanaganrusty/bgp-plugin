@@ -258,29 +258,70 @@ bgp_evpn_es_tunnels_changed (void)
 
 /* ---- our own Type 1 / Type 4 routes -------------------------------------- */
 
-/* Rebuild our ES routes from the ES config: withdraw the old set, add and
- * announce the new one. Called on ES, VNI map and router-id changes. */
+/* The route targets the routes of these VNIs carry, as one number */
+static u32
+bgp_evpn_es_rts_hash (u32 *vnis)
+{
+  bgp_ext_community_t *rts, *rt;
+  u32 h = 0, *v;
+
+  vec_foreach (v, vnis)
+    {
+      rts = bgp_evpn_export_rts (*v);
+      vec_foreach (rt, rts)
+	{
+	  u32 k[3] = { rt->type, rt->as, rt->val };
+	  for (int i = 0; i < 3; i++)
+	    h = (h ^ k[i]) * 0x9E3779B1u + (h >> 15);
+	}
+      vec_free (rts);
+    }
+  return h;
+}
+
+/* The same NLRI: b replaces a at the peers */
+static int
+bgp_evpn_es_same_nlri (bgp_evpn_route_t *a, bgp_evpn_route_t *b)
+{
+  if (a->route_type != b->route_type)
+    return 0;
+  if (a->route_type == BGP_EVPN_ETHERNET_SEGMENT)
+    return a->es.rd_hi == b->es.rd_hi &&
+	   a->es.originating_ip.as_u32 == b->es.originating_ip.as_u32 &&
+	   !memcmp (a->es.esi, b->es.esi, 10);
+  return a->ad.rd_hi == b->ad.rd_hi && a->ad.rd_lo == b->ad.rd_lo &&
+	 a->ad.ethernet_tag == b->ad.ethernet_tag &&
+	 !memcmp (a->ad.esi, b->ad.esi, 10);
+}
+
+/* The rest of what we send for an NLRI is the same too */
+static int
+bgp_evpn_es_same_attrs (bgp_evpn_route_t *a, bgp_evpn_route_t *b)
+{
+  if (a->route_type == BGP_EVPN_ETHERNET_SEGMENT)
+    return a->es.next_hop.as_u32 == b->es.next_hop.as_u32;
+  return a->ad.next_hop.as_u32 == b->ad.next_hop.as_u32 &&
+	 a->ad.vni == b->ad.vni &&
+	 a->ad.single_active == b->ad.single_active &&
+	 a->ad.rts_hash == b->ad.rts_hash;
+}
+
+/* Bring our ES routes in line with the ES config: withdraw those that are
+ * gone, announce those that are new or changed. The others are not sent
+ * again: a withdraw makes the other PEs move traffic and elect a DF. Called on
+ * ES, VNI map and router-id changes. */
 void
 bgp_evpn_es_refresh_local_routes (void)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_evpn_es_t *es;
   bgp_evpn_route_t *r, *fresh = 0;
+  bgp_evpn_route_t *old;
   u8 *seen = 0; /* ESIs already given Type 4 + per-ES routes */
   int i;
 
   pool_foreach (es, bm->evpn_es)
     bgp_evpn_es_refresh_attachment (es);
-
-  for (i = vec_len (bm->evpn_route_pool) - 1; i >= 0; i--)
-    {
-      r = vec_elt_at_index (bm->evpn_route_pool, i);
-      if (r->route_type != BGP_EVPN_ETHERNET_AUTO_DISCOVERY &&
-	  r->route_type != BGP_EVPN_ETHERNET_SEGMENT)
-	continue;
-      bgp_evpn_send_all (r, 1);
-      vec_del1 (bm->evpn_route_pool, i);
-    }
 
   pool_foreach (es, bm->evpn_es)
     {
@@ -313,6 +354,9 @@ bgp_evpn_es_refresh_local_routes (void)
 	  r->ad.ethernet_tag = BGP_EVPN_MAX_ET;
 	  r->ad.single_active = es->single_active;
 	  r->ad.next_hop = self;
+	  u32 *vnis = bgp_evpn_es_vnis (es->esi);
+	  r->ad.rts_hash = bgp_evpn_es_rts_hash (vnis);
+	  vec_free (vnis);
 	}
 
       /* Type 1 per-EVI for this attachment's VNI (aliasing), with the same
@@ -328,9 +372,42 @@ bgp_evpn_es_refresh_local_routes (void)
 	  r->ad.ethernet_tag = 0;
 	  r->ad.vni = es->vni;
 	  r->ad.next_hop = self;
+	  u32 *vni = 0;
+	  vec_add1 (vni, es->vni);
+	  r->ad.rts_hash = bgp_evpn_es_rts_hash (vni);
+	  vec_free (vni);
+	  /* Two interfaces of the ES in one bridge domain: one route */
+	  vec_foreach (old, fresh)
+	    if (old != r && bgp_evpn_es_same_nlri (old, r))
+	      {
+		vec_set_len (fresh, vec_len (fresh) - 1);
+		break;
+	      }
 	}
     }
 
+  for (i = vec_len (bm->evpn_route_pool) - 1; i >= 0; i--)
+    {
+      old = vec_elt_at_index (bm->evpn_route_pool, i);
+      if (old->route_type != BGP_EVPN_ETHERNET_AUTO_DISCOVERY &&
+	  old->route_type != BGP_EVPN_ETHERNET_SEGMENT)
+	continue;
+      vec_foreach (r, fresh)
+	if (bgp_evpn_es_same_nlri (old, r))
+	  break;
+      if (r == vec_end (fresh))
+	{
+	  bgp_evpn_send_all (old, 1);
+	  vec_del1 (bm->evpn_route_pool, i);
+	  continue;
+	}
+      if (!bgp_evpn_es_same_attrs (old, r))
+	{
+	  *old = *r;
+	  bgp_evpn_send_all (old, 0);
+	}
+      vec_del1 (fresh, r - fresh);
+    }
   vec_foreach (r, fresh)
     {
       vec_add1 (bm->evpn_route_pool, *r);

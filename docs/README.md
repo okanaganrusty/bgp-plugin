@@ -3306,7 +3306,9 @@ the stored routes, with no session reset and no refresh:
   IPv4 and IPv6 it uses the stored Adj-RIB-In, or sends a ROUTE-REFRESH if
   soft-reconfiguration is off.
 
-Outbound, an auto-RT export or VNI-map change re-sends our EVPN routes.
+Outbound, an auto-RT export change re-sends our EVPN routes, and a VNI-map
+change those of the VNI. Ethernet Segment routes are sent only when they
+change.
 
 #### ADD-PATH (RFC 7911)
 

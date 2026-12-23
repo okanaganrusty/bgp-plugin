@@ -1741,11 +1741,11 @@ bgp_evpn_local_routes_remove_vni (u32 vni)
     }
 }
 
-/* Outbound soft reconfiguration: re-send our EVPN routes (implicitly
- * replacing them at the peer) after export policy changed, e.g. auto-RT
- * export or a VNI's route-map. */
-void
-bgp_evpn_readvertise_all (void)
+/* Outbound soft reconfiguration: re-send our EVPN routes, of one VNI or (0)
+ * all (implicitly replacing them at the peer), after export policy changed:
+ * a VNI's route-map, or auto-RT export. */
+static void
+bgp_evpn_readvertise (u32 vni)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_session_t *session;
@@ -1756,8 +1756,15 @@ bgp_evpn_readvertise_all (void)
       if (session->state != BGP_STATE_ESTABLISHED)
 	continue;
       vec_foreach (r, bm->evpn_route_pool)
-	bgp_send_evpn_update_announce (session, r);
+	if (!vni || bgp_evpn_route_vni (r) == vni)
+	  bgp_send_evpn_update_announce (session, r);
     }
+}
+
+void
+bgp_evpn_readvertise_all (void)
+{
+  bgp_evpn_readvertise (0);
 }
 
 /* Configure VNI to bridge domain mapping.
@@ -1863,7 +1870,7 @@ bgp_ctl_evpn_vni (u8 is_add, u32 vni, u32 bd_id, u32 originator_sw_if_index,
    * our routes may now carry different RTs. */
   bgp_evpn_l2_resync_all ();
   bgp_main_thread_lock ();
-  bgp_evpn_readvertise_all ();
+  bgp_evpn_readvertise (vni);
   bgp_main_thread_unlock ();
   return 0;
 }

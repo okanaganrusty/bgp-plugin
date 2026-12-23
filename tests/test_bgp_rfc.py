@@ -2643,6 +2643,55 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: not self.paths(bad), 20, "match rpki valid")
         self.assertTrue(self.paths(good))
 
+    def test_69_es_routes_only_when_changed(self):
+        """Our Ethernet Segment routes are not sent again, nor withdrawn, when
+        another VNI is mapped or removed; the per-ES A-D route is when the VNIs
+        of the ES change (it has their route targets)."""
+        cli, b = self.vapi.cli, self.s["b"]
+        esi = "00:69:69:69:69:69:69:69:69:69"
+        bds = {6901: 691, 6902: 692, 6903: 693}
+        loops = [cli("create loopback interface").strip() for _ in range(2)]
+        for bd in bds.values():
+            cli(f"create bridge-domain {bd}")
+            self.addCleanup(self._cli_quiet, f"create bridge-domain {bd} del")
+        for i, (vni, bd) in zip(loops, bds.items()):
+            self.addCleanup(self._cli_quiet, f"delete loopback interface intfc {i}")
+            cli(f"set interface l2 bridge {i} {bd}")
+            cli(f"bgp l2vpn evpn vni {vni} bd {bd}")
+            self.addCleanup(self._cli_quiet,
+                            f"bgp l2vpn evpn vni {vni} bd {bd} del")
+
+        def es():
+            return {(r["type"], r.get("etag")): r
+                    for r in b.cmd("received")["routes"]
+                    if r["afi"] == "evpn" and r["type"] in (1, 4)}
+        def attach(i, off=""):
+            cli(f"bgp l2vpn evpn es {esi} interface {i}{off}")
+        attach(loops[0])
+        self.addCleanup(self._cli_quiet,
+                        f"bgp l2vpn evpn es {esi} interface {loops[0]} del")
+        self.wait_for(lambda: len(es()) == 3, 20, lambda: f"ES routes: {es()}")
+
+        b.cmd("received", clear=True)
+        cli(f"bgp l2vpn evpn vni 6903 bd {bds[6903]}")
+        cli(f"bgp l2vpn evpn vni 6903 bd {bds[6903]} del")
+        time.sleep(1.5)
+        self.assertEqual(b.cmd("received")["updates"], 0,
+                         "sent for a VNI without routes")
+
+        per_es = next(k for k in es() if k[0] == 1 and k[1])
+        self.assertEqual(es()[per_es]["rts"], ["65000:6901"])
+        attach(loops[1])
+        self.addCleanup(self._cli_quiet,
+                        f"bgp l2vpn evpn es {esi} interface {loops[1]} del")
+        self.wait_for(lambda: sorted(es()[per_es]["rts"]) ==
+                      ["65000:6901", "65000:6902"], 20, "RT of the second VNI")
+        attach(loops[1], " del")
+        self.wait_for(lambda: es()[per_es]["rts"] == ["65000:6901"], 20,
+                      "RT of the second VNI kept")
+        attach(loops[0], " del")
+        self.wait_for(lambda: not es(), 20, "ES routes not withdrawn")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

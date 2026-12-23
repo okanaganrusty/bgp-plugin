@@ -993,6 +993,7 @@ typedef struct
   u32 vni;
   u8 single_active;
   ip4_address_t next_hop;
+  u32 rts_hash; /* of the route targets it was announced with */
 } bgp_evpn_ad_route_t;
 
 /* EVPN Ethernet Segment Route (Type 4) */
