@@ -573,6 +573,7 @@ typedef struct
   u8 confed_len;        /* leading AS_CONFED_SEQUENCE ASNs in as_path */
   u8 as_set;            /* the path had an AS_SET: 1 in its length */
   u8 local;             /* bgp ipv6-unicast network */
+  u8 stale;             /* not re-sent yet in an Enhanced Route Refresh */
   u8 from_ibgp;
   u8 from_confed;       /* from another member AS: internal (RFC 5065 5.3) */
   u8 best;
@@ -2016,6 +2017,8 @@ u8 *format_bgp_cfg_line (u8 *s, va_list *args);
 int bgp_rib6_del (ip6_address_t *prefix, u8 len, u32 session_index,
 		  u32 path_id);
 u32 bgp_rib6_peer_down (u32 session_index);
+void bgp_rib6_mark_peer_stale (u32 session_index);
+u32 bgp_rib6_purge_peer_stale (u32 session_index);
 void bgp_rib6_adj_in_set (bgp_session_t *s, bgp_rib6_path_t *a);
 void bgp_rib6_adj_in_del (bgp_session_t *s, ip6_address_t *prefix, u8 len,
 			  u32 path_id);

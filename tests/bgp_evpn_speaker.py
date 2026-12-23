@@ -887,7 +887,9 @@ class Speaker:
             if f == "ipv4":
                 self.send(bgp_msg(2, struct.pack("!HH", 0, 0)))
             else:
-                a = struct.pack("!BBBHB", 0x80, 15, 3, AFI_L2VPN, SAFI_EVPN)
+                a = struct.pack("!BBBHB", 0x80, 15, 3, *(
+                    (AFI_IPV6, SAFI_UNICAST) if f == "ipv6" else
+                    (AFI_L2VPN, SAFI_EVPN)))
                 self.send(bgp_msg(2, struct.pack("!HH", 0, len(a)) + a))
 
     IPV4_PER_UPDATE = 700
@@ -1107,6 +1109,8 @@ class Speaker:
             p = 4 + nhl + 1
         else:
             nh, p = b"", 3
+            if len(v) == 3:
+                self.rx_eor.append("ipv4" if afi == AFI_IPV4 else "ipv6")
         pfxs = []
         width = 4 if afi == AFI_IPV4 else 16
         ap = self.rx_addpath6 if afi == AFI_IPV6 else False

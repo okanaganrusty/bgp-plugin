@@ -3326,10 +3326,13 @@ vpp# clear bgp session <peer>          # applies on the next session
 - **Capabilities:** Route Refresh and Enhanced Route Refresh (RFC 7313) are
   advertised.
 - **Enhanced refresh from the peer:** on BoRR its routes are marked stale;
-  on EoRR any that were not re-sent are removed (EVPN and IPv4).
-- **Refresh requests from the peer:** our answer is bracketed by BoRR and
-  EoRR when that was negotiated.
+  on EoRR any that were not re-sent are removed.
+- **Refresh requests from the peer:** every route of that address family it
+  has from us is sent again, bracketed by BoRR and EoRR when that was
+  negotiated.
 - **End-of-RIB:** sent after the initial table for each negotiated AFI/SAFI.
+
+All of this is for IPv4 unicast, IPv6 unicast and L2VPN EVPN.
 
 #### Outbound encoding
 

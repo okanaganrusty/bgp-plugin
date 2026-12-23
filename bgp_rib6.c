@@ -737,9 +737,9 @@ bgp_rib6_del (ip6_address_t *prefix, u8 len, u32 session_index, u32 path_id)
   return -1;
 }
 
-/* The session went down: its IPv6 paths go. */
-u32
-bgp_rib6_peer_down (u32 session_index)
+/* Remove a peer's paths: all of them, or only those still marked stale. */
+static u32
+bgp_rib6_delete_peer (u32 session_index, u8 stale_only)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_rib6_path_t *p;
@@ -751,7 +751,8 @@ bgp_rib6_peer_down (u32 session_index)
   u32 n;
 
   pool_foreach (p, bm->rib6_paths)
-    if (!p->local && p->session_index == session_index)
+    if (!p->local && p->session_index == session_index &&
+	(!stale_only || p->stale))
       {
 	vec_add2 (gone, g, 1);
 	g->k.prefix = p->prefix;
@@ -763,6 +764,32 @@ bgp_rib6_peer_down (u32 session_index)
   n = vec_len (gone);
   vec_free (gone);
   return n;
+}
+
+/* The session went down: its IPv6 paths go. */
+u32
+bgp_rib6_peer_down (u32 session_index)
+{
+  return bgp_rib6_delete_peer (session_index, 0);
+}
+
+/* Enhanced Route Refresh (RFC 7313), as bgp_rib_mark_peer_stale and
+ * bgp_rib_purge_peer_stale for IPv4: BoRR marks, bgp_rib6_add clears the mark,
+ * EoRR removes what is left */
+void
+bgp_rib6_mark_peer_stale (u32 session_index)
+{
+  bgp_rib6_path_t *p;
+
+  pool_foreach (p, bgp_get_main ()->rib6_paths)
+    if (!p->local && p->session_index == session_index)
+      p->stale = 1;
+}
+
+u32
+bgp_rib6_purge_peer_stale (u32 session_index)
+{
+  return bgp_rib6_delete_peer (session_index, 1);
 }
 
 /* --- Adj-RIB-In (soft-reconfiguration inbound), as bgp.c for IPv4 ------ */

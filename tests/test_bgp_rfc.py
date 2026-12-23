@@ -2576,6 +2576,41 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                       20, "no EoRR")
         self.assertLessEqual(want, have(), "after the refresh")
 
+    def test_67_ipv6_refresh_and_end_of_rib(self):
+        """IPv6 unicast: End-of-RIB after the initial table; a ROUTE-REFRESH
+        is answered (RFC 2918); the peer's Enhanced Route Refresh removes what
+        it does not send again (RFC 7313). IPv4 routes are not part of it."""
+        cli, b, c = self.vapi.cli, self.s["b"], self.s["c"]
+        self.v6_peers("bc")
+        self.wait_for(lambda: "ipv6" in c.cmd("received")["eor"], 20,
+                      "no End-of-RIB for IPv6")
+        cli(f"bgp peer default-originate {c.ip} ipv6-unicast")
+        self.addCleanup(cli,
+                        f"bgp peer default-originate {c.ip} ipv6-unicast off")
+        p, q, v4 = "2001:db8:67:1::/64", "2001:db8:67:2::/64", "100.110.0.0/24"
+        self.add6("b", p)
+        self.add6("b", q)
+        self.announce(v4, names="b", as_path=[65002])
+        self.wait_for(lambda: self.route6("c", p) and self.route6("c", q) and
+                      self.route6("c", "::/0") and c.route(v4), 20, "routes")
+
+        c.cmd("received", clear=True, clear_routes=True)
+        c.cmd("refresh", afi="ipv6")
+        self.wait_for(lambda: ["ipv6", 2] in c.cmd("received")["refreshes"],
+                      20, "no EoRR")
+        self.assertIn(["ipv6", 1], c.cmd("received")["refreshes"])
+        self.assertTrue(self.route6("c", p) and self.route6("c", q) and
+                        self.route6("c", "::/0"), "not everything sent again")
+        self.assertIsNone(c.route(v4), "an IPv4 route in an IPv6 refresh")
+
+        b.cmd("refresh", afi="ipv6", subtype=1)              # BoRR
+        self.add6("b", p)
+        time.sleep(1)
+        self.assertTrue(self.paths6(q), "removed before EoRR")
+        b.cmd("refresh", afi="ipv6", subtype=2)              # EoRR
+        self.wait_for(lambda: not self.paths6(q), 20, "stale route kept")
+        self.assertTrue(self.paths6(p) and b.ip in self.rib_path(v4, "b"))
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

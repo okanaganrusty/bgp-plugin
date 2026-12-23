@@ -482,6 +482,8 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
          * peer the initial table is complete. */
         if (session->mp_reach_ipv4_unicast)
           bgp_send_end_of_rib (session, BGP_AFI_IPV4, BGP_SAFI_UNICAST);
+        if (session->mp_reach_ipv6_unicast)
+          bgp_send_end_of_rib (session, BGP_AFI_IPV6, BGP_SAFI_UNICAST);
         if (session->mp_evpn)
           bgp_send_end_of_rib (session, BGP_AFI_L2VPN, BGP_SAFI_EVPN);
       }

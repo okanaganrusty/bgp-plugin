@@ -1366,6 +1366,8 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
               bgp_evpn_rib_mark_peer_stale (&session->remote_addr);
             else if (afi == BGP_AFI_IPV4 && safi == BGP_SAFI_UNICAST)
               bgp_rib_mark_peer_stale (session->session_index);
+            else if (afi == BGP_AFI_IPV6 && safi == BGP_SAFI_UNICAST)
+              bgp_rib6_mark_peer_stale (session->session_index);
           }
         else if (subtype == BGP_RR_EORR)
           {
@@ -1375,6 +1377,8 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
               n = bgp_evpn_rib_purge_peer_stale (&session->remote_addr);
             else if (afi == BGP_AFI_IPV4 && safi == BGP_SAFI_UNICAST)
               n = bgp_rib_purge_peer_stale (session->session_index);
+            else if (afi == BGP_AFI_IPV6 && safi == BGP_SAFI_UNICAST)
+              n = bgp_rib6_purge_peer_stale (session->session_index);
             vlib_log_info (bgp_get_main ()->log_class,
                            "Enhanced route refresh from %U done: %u stale "
                            "route(s) removed",
@@ -3732,10 +3736,12 @@ bgp_handle_route_refresh (bgp_session_t *session, u16 afi, u8 safi)
 {
   bgp_main_t *bm = bgp_get_main ();
   u8 ipv4 = afi == BGP_AFI_IPV4 && safi == BGP_SAFI_UNICAST;
+  u8 ipv6 = afi == BGP_AFI_IPV6 && safi == BGP_SAFI_UNICAST;
   u8 evpn = afi == BGP_AFI_L2VPN && safi == BGP_SAFI_EVPN;
 
-  if ((ipv4 && !session->mp_reach_ipv4_unicast) || (evpn && !session->mp_evpn) ||
-      (!ipv4 && !evpn))
+  if (!(ipv4 && session->mp_reach_ipv4_unicast) &&
+      !(ipv6 && session->mp_reach_ipv6_unicast) &&
+      !(evpn && session->mp_evpn))
     {
       vlib_log_warn (bm->log_class,
                     "ROUTE-REFRESH for unsupported AFI/SAFI (%u/%u) from %U",
@@ -3752,23 +3758,26 @@ bgp_handle_route_refresh (bgp_session_t *session, u16 afi, u8 safi)
       vec_foreach (prefix, bm->prefix_pool)
         bgp_send_update_announce (session, prefix);
       bgp_rib_advertise_all (session);
-      bgp_rib6_advertise_all (session);
       bgp_agg_advertise_all (session);
-      for (u8 v6 = 0; v6 < 2; v6++)
-	if (bgp_default_originated (session, v6))
-	  bgp_default_originate_send (session, v6, 1);
     }
+  else if (ipv6)
+    bgp_rib6_advertise_all (session);
   else
     {
       bgp_evpn_route_t *evpn_route;
       vec_foreach (evpn_route, bm->evpn_route_pool)
         bgp_send_evpn_update_announce (session, evpn_route);
     }
+  if (!evpn && bgp_default_originated (session, ipv6))
+    bgp_default_originate_send (session, ipv6, 1);
 
   if (session->peer_enhanced_rr)
     bgp_send_route_refresh_subtype (session, afi, BGP_RR_EORR, safi);
 
   vlib_log_info (bm->log_class, "Re-advertised %s routes to %U",
-		 ipv4 ? "IPv4 unicast" : "L2VPN EVPN", format_bgp_addr,
+		 ipv4 ? "IPv4 unicast" :
+		 ipv6 ? "IPv6 unicast" :
+			"L2VPN EVPN",
+		 format_bgp_addr,
 		 &session->remote_addr);
 }
