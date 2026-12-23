@@ -18,7 +18,7 @@
  *   - the session ends again without one of these (RFC 4724 4.2), or for any
  *     other reason (NOTIFICATION, admin shutdown, BFD, peer deleted).
  *
- * IPv4 routes are kept per session (pool index): a session that holds stale
+ * IPv4 and IPv6 routes are kept per session (pool index): a session that holds stale
  * routes is kept when the connection closes, also for a passive peer, and
  * the peer's next connection reuses it.
  *
@@ -28,7 +28,7 @@
  * they get LLGR_STALE, become least preferred, are sent only to peers that
  * have the LLGR capability (with the LLGR_STALE community), and stay for
  * the peer's long-lived stale time. Routes with NO_LLGR are removed then.
- * EVPN routes are not kept long-lived. We advertise the LLGR capability with
+ * IPv6 and EVPN routes are not kept long-lived. We advertise the LLGR capability with
  * no address family (we understand LLGR_STALE; we keep nothing over our own
  * restart).
  *
@@ -42,6 +42,8 @@ bgp_gr_afi_bit (u16 afi, u8 safi)
 {
   if (afi == BGP_AFI_IPV4 && safi == BGP_SAFI_UNICAST)
     return BGP_GR_IPV4;
+  if (afi == BGP_AFI_IPV6 && safi == BGP_SAFI_UNICAST)
+    return BGP_GR_IPV6;
   if (afi == BGP_AFI_L2VPN && safi == BGP_SAFI_EVPN)
     return BGP_GR_EVPN;
   return 0;
@@ -53,6 +55,8 @@ format_bgp_gr_afis (u8 *s, va_list *va)
   u32 afis = va_arg (*va, u32);
   if (afis & BGP_GR_IPV4)
     s = format (s, " ipv4-unicast");
+  if (afis & BGP_GR_IPV6)
+    s = format (s, " ipv6-unicast");
   if (afis & BGP_GR_EVPN)
     s = format (s, " l2vpn-evpn");
   return s;
@@ -123,13 +127,15 @@ bgp_gr_parse_llgr (bgp_session_t *s, u8 *v, u32 len)
 static void
 bgp_gr_purge (bgp_session_t *s, u8 afis, const char *why)
 {
-  u32 n4 = 0, ne = 0;
+  u32 n4 = 0, n6 = 0, ne = 0;
 
   afis &= s->gr_stale;
   if (!afis)
     return;
   if (afis & BGP_GR_IPV4)
     n4 = bgp_rib_purge_peer_stale (s->session_index);
+  if (afis & BGP_GR_IPV6)
+    n6 = bgp_rib6_purge_peer_stale (s->session_index);
   if ((afis & BGP_GR_EVPN) && bgp_get_main ()->evpn_rib.initialized)
     ne = bgp_evpn_rib_purge_peer_stale (&s->remote_addr);
   s->gr_stale &= ~afis;
@@ -138,10 +144,10 @@ bgp_gr_purge (bgp_session_t *s, u8 afis, const char *why)
   if (!s->gr_stale)
     s->gr_deadline = 0;
   vlib_log_info (bgp_get_main ()->log_class,
-		 "Peer %U graceful restart:%U: %s, %u IPv4 and %u EVPN stale "
-		 "route(s) removed",
+		 "Peer %U graceful restart:%U: %s, %u IPv4, %u IPv6 and %u "
+		 "EVPN stale route(s) removed",
 		 format_bgp_addr, &s->remote_addr, format_bgp_gr_afis, afis,
-		 why, n4, ne);
+		 why, n4, n6, ne);
 }
 
 void
@@ -179,6 +185,7 @@ bgp_gr_session_down (bgp_session_t *s, bgp_state_t old_state)
 	     s->mp_reach_ipv4_unicast && s->peer_llst > 0;
   keep = (s->peer_gr ? s->peer_gr_afis : 0) &
 	 ((s->mp_reach_ipv4_unicast ? BGP_GR_IPV4 : 0) |
+	  (s->mp_reach_ipv6_unicast ? BGP_GR_IPV6 : 0) |
 	  (s->mp_evpn ? BGP_GR_EVPN : 0));
   if (ll_ok)
     keep |= BGP_GR_IPV4;
@@ -189,6 +196,10 @@ bgp_gr_session_down (bgp_session_t *s, bgp_state_t old_state)
     bgp_rib_mark_peer_stale (s->session_index);
   else
     bgp_rib_cleanup_peer_routes (s->session_index);
+  if (keep & BGP_GR_IPV6)
+    bgp_rib6_mark_peer_stale (s->session_index);
+  else
+    bgp_rib6_peer_down (s->session_index);
   if (keep & BGP_GR_EVPN)
     bgp_evpn_rib_mark_peer_stale (&s->remote_addr);
   else

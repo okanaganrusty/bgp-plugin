@@ -102,9 +102,11 @@
  *          RECEIVED for IPv6.
  *          IPv6 Type 5 prefixes are programmed: bgp_evpn_fib_prefix_details
  *          has a vl_api_prefix_t prefix, not vl_api_ip4_prefix_t.
+ *   2.7.0  Graceful restart for IPv6 unicast: stale_ipv6 at the end of
+ *          bgp_peer_stats_details; stale in bgp_route_details for IPv6.
  */
 
-option version = "2.6.0";
+option version = "2.7.0";
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
 import "vnet/ethernet/ethernet_types.api";
@@ -2355,7 +2357,7 @@ autoendian define bgp_peer_stats_dump
     @param hold_remaining, reconnect_in - s, 0: that timer is not running
     @param peer_graceful_restart, peer_restart_time - from the peer's OPEN, so
            not while the session is down; peer_restarts - so far
-    @param stale_ipv4, stale_evpn - routes kept in a graceful
+    @param stale_ipv4, stale_ipv6, stale_evpn - routes kept in a graceful
            restart, for stale_remaining s more
     @param bfd_downs - times BFD closed the session
     @param shutdown_sent, shutdown_received - RFC 9003 messages
@@ -2395,6 +2397,7 @@ define bgp_peer_stats_details
   u32 evpn_advertised;
   bool add_path_ipv6_rx; /* 2.6.0 */
   bool add_path_ipv6_tx;
+  bool stale_ipv6; /* 2.7.0 */
 };
 
 /** \brief Flap history (RFC 2439) */

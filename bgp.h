@@ -574,7 +574,8 @@ typedef struct
   u8 confed_len;        /* leading AS_CONFED_SEQUENCE ASNs in as_path */
   u8 as_set;            /* the path had an AS_SET: 1 in its length */
   u8 local;             /* bgp ipv6-unicast network */
-  u8 stale;             /* not re-sent yet in an Enhanced Route Refresh */
+  u8 stale;             /* not re-sent yet: graceful restart, or Enhanced
+			 * Route Refresh */
   u8 from_ibgp;
   u8 from_confed;       /* from another member AS: internal (RFC 5065 5.3) */
   u8 best;
@@ -2515,6 +2516,7 @@ u8 *bgp_pass_with_communities (u8 *pass, u32 *comms);
 /* Bits of peer_gr_afis, gr_stale, ... */
 #define BGP_GR_IPV4 (1 << 0)
 #define BGP_GR_EVPN (1 << 1)
+#define BGP_GR_IPV6 (1 << 2)
 void bgp_gr_show (vlib_main_t *vm, bgp_peer_config_t *peer, bgp_session_t *s);
 const char *bgp_bfd_state_str (bgp_session_t *s);
 clib_error_t *bgp_ctl_peer_bfd (ip46_address_t *addr, u8 on, u32 interval_ms,

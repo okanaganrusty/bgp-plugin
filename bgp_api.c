@@ -2310,6 +2310,8 @@ bgp_api_routes6 (vl_api_registration_t *reg, vl_api_bgp_route_dump_t *mp,
 		    (rp->installed ? BGP_RIB_FLAG_FIB_INSTALLED : 0);
 	else if (p->multipath)
 	  r.flags = BGP_RIB_FLAG_MULTIPATH | BGP_RIB_FLAG_FIB_INSTALLED;
+	if (p->stale)
+	  r.flags |= BGP_RIB_FLAG_STALE;
 	r.reason = format (0, "%U", format_bgp_rib6_why, rp, *pi);
 	bgp_api_route_send (reg, mp, &rp->prefix, rp->len, &r);
 	vec_free (r.reason);
@@ -2510,6 +2512,7 @@ BGP_API_DUMP (bgp_peer_stats_dump)
 	  rmp->peer_restarts = s->gr_restarts;
 	  rmp->stale_ipv4 = !!(s->gr_stale & BGP_GR_IPV4);
 	  rmp->stale_evpn = !!(s->gr_stale & BGP_GR_EVPN);
+	  rmp->stale_ipv6 = !!(s->gr_stale & BGP_GR_IPV6);
 	  if (s->gr_stale)
 	    rmp->stale_remaining = clib_max (s->gr_deadline - now, 0.0);
 	}

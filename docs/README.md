@@ -1575,8 +1575,8 @@ advertises the capability with its restart time and no address family (it
 sends End-of-RIB, but a VPP restart loses the FIB, so it does not ask peers
 to keep its routes). When a peer that lists an address family restarts (the
 session ends without a NOTIFICATION: TCP closed or reset, or the hold timer
-expired), its routes of that family are kept, marked stale (`S`), and still
-used. They are removed when:
+expired), its routes of that family (IPv4 or IPv6 unicast, EVPN) are kept,
+marked stale (`S`), and still used. They are removed when:
 
 - the peer's restart time passes before it is back;
 - it comes back without the family, or without the Forwarding State bit;
@@ -1699,7 +1699,7 @@ unicast restarts and its Graceful Restart time ends (or it has no GR), its
 routes stay for its long-lived stale time with the LLGR_STALE community:
 they are used only when there is no other path (flag `L` in `show bgp
 rib`) and are sent only to peers that have LLGR. Routes with NO_LLGR are
-removed.
+removed. IPv6 and EVPN routes go when the restart time ends.
 
 **ADD-PATH for IPv4 and IPv6 unicast (RFC 7911).** `bgp peer add-path <ip>
 ipv4-unicast|ipv6-unicast receive|send|both|disable`. Receive: every path of
@@ -2905,7 +2905,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | Hold time negotiation, also 0 | rfc `test_39` |
 | Treat-as-withdraw, repeated attributes, unrecognized well-known (RFC 7606) | rfc `test_08`, `test_09`, `test_40` |
 | 4-octet AS, AS4_PATH, AS4_AGGREGATOR | rfc `test_01`–`test_03`, `test_45` |
-| Graceful Restart helper: End-of-RIB, stale-path time, restart time, F bit, family missing; EVPN | rfc `test_10`, `test_11`, `test_41`, `test_42` |
+| Graceful Restart helper: End-of-RIB, stale-path time, restart time, F bit, family missing; EVPN; IPv6 | rfc `test_10`, `test_11`, `test_41`, `test_42`, ipv6 `test_26` |
 | Long-Lived Graceful Restart helper | rfc `test_18` |
 | Shutdown communication; Extended Messages; GTSM | rfc `test_22`, `test_23`, `test_61`, `test_24` |
 | BFD | vpp_pair `test_17` |

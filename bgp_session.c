@@ -337,8 +337,7 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
 	/* A restarting peer's routes stay (stale); otherwise they go with
 	 * the session. Before the capabilities are reset. */
 	int kept = bgp_gr_session_down (session, old_state);
-	/* IPv6 unicast paths are not kept over a restart */
-	if (vlib_get_thread_index () == 0)
+	if (!kept && vlib_get_thread_index () == 0)
 	  bgp_rib6_peer_down (session->session_index);
 	session->peer_gr = session->peer_gr_afis = session->peer_gr_fwd = 0;
 	session->peer_llgr = session->peer_llgr_afis = 0;

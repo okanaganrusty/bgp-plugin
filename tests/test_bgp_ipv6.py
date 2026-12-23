@@ -1038,6 +1038,81 @@ class TestBGPIpv6(VppState, VppTestCase):
             self.logger.info(self.cli(f"show bgp peer {ip}"))
 
 
+    def test_26_graceful_restart(self):
+        """Graceful restart of a peer's IPv6 routes: used as stale while it is
+        down; End-of-RIB removes the one it did not send again. Nothing is
+        kept without the family, without the Forwarding State bit, or when
+        the restart time ends."""
+        a = self.s["a"]
+        gr = {"time": 120, "afis": ["ipv6"], "fwd": True}
+        off = dict(gr=None, eor=False, refuse=False)
+        self.addCleanup(self.reopen, a, **off)
+        self.reopen(a, gr=gr, eor=True)
+        keep, gone = P6, Q6
+
+        def flags(p):
+            m = re.search(rf"^  {re.escape(p)} .*? peer +\d+ +(\S+) +{re.escape(a.ip)} ",
+                          self.cli("show bgp ipv6"), re.M)
+            return m.group(1) if m else ""
+
+        def stats():
+            x, = self.vapi.bgp_peer_stats_dump(remote_addr=a.ip)
+            return x
+
+        def goes_down():
+            a.cmd("close")
+            self.wait_for(lambda: stats().stale_ipv6, 10, "not kept as stale")
+            self.assertTrue(0 < stats().stale_remaining <= 120)
+            for p in (keep, gone):
+                self.assertIn("S", flags(p), f"{p} not stale")
+                self.assertEqual(self.fib6().get(p), {self.ADDR6["a"]})
+
+        def back():
+            n = a.sessions()
+            self.cli(f"bgp peer connect {a.ip}")
+            self.wait_for(lambda: a.sessions() > n, 20, "session not back")
+            a.up(n)
+
+        for p in (keep, gone):
+            self.add6("a", p)
+            self.installed(p, self.ADDR6["a"])
+        self.assertIn("preserves: ipv6-unicast",
+                      self.cli(f"show bgp peer {a.ip}"))
+        a.cmd("forget", prefixes=[gone])
+        goes_down()
+        self.hears("c", keep)       # the others keep the routes
+        self.hears("c", gone)
+        back()
+        self.installed(gone, None)
+        self.silent("c", gone)
+        self.assertEqual(self.fib6().get(keep), {self.ADDR6["a"]})
+        self.assertNotIn("S", flags(keep))
+        self.assertFalse(stats().stale_ipv6)
+        self.assertEqual(stats().ipv6_routes, 1)
+
+        for what, now in (("no Forwarding State bit", {"fwd": False}),
+                          ("family not listed", {"afis": ["ipv4"]})):
+            self.reopen(a, gr=gr, eor=False)
+            self.add6("a", gone)
+            self.installed(gone, self.ADDR6["a"])
+            a.cmd("forget", prefixes=[gone])
+            a.cmd("config", gr={**gr, **now})
+            goes_down()
+            back()
+            self.installed(gone, None)
+            self.assertFalse(stats().stale_ipv6, what)
+            self.installed(keep, self.ADDR6["a"])
+
+        # The peer does not come back in its restart time
+        self.reopen(a, gr={**gr, "time": 3})
+        self.add6("a", gone)
+        self.installed(gone, self.ADDR6["a"])
+        a.cmd("config", refuse=True)
+        goes_down()
+        self.installed(keep, None)
+        self.installed(gone, None)
+        self.assertEqual(stats().ipv6_routes, 0)
+
     def test_30_disable_enable(self):
         """"bgp disable" takes the learned routes out of the FIB and the RIB
         and keeps our networks, also one added while disabled; after "bgp

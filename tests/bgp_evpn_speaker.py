@@ -1312,6 +1312,9 @@ class Speaker:
                         elif cmd == "forget":
                             for pfx in c.get("prefixes", []):
                                 self.ipv4_routes.pop(pfx, None)
+                                for key in [k for k in self.mp_routes
+                                            if k[1] == pfx]:
+                                    del self.mp_routes[key]
                             # "macs" / "imet": the arguments of those
                             # commands; removed with nothing sent
                             if "macs" in c:
