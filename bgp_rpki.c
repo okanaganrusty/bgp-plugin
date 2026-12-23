@@ -200,10 +200,13 @@ format_bgp_vrp (u8 *s, va_list *args)
 }
 
 /* The origin AS of a path (RFC 6811 2): the last AS of its AS_PATH, or
- * ours for a path with none (from our AS or confederation) */
+ * ours for a path with none (from our AS or confederation). 0, NONE, for a
+ * path with an AS_SET: it may come from any of those */
 u32
-bgp_rpki_origin (u32 *as_path, u32 confed_len)
+bgp_rpki_origin (u32 *as_path, u32 confed_len, u8 as_set)
 {
+  if (as_set)
+    return 0;
   return vec_len (as_path) > confed_len ? vec_elt (as_path,
 						  vec_len (as_path) - 1) :
 					  bgp_get_main ()->local_as;

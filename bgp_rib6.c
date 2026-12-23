@@ -700,7 +700,8 @@ bgp_rib6_add (bgp_rib6_path_t *a)
   p->rpki = p->local ? BGP_RPKI_NOT_FOUND :
 		       bgp_rpki_validate6 (&p->prefix, p->len,
 					   bgp_rpki_origin (p->as_path,
-							    p->confed_len));
+							    p->confed_len,
+							    p->as_set));
   p->timestamp = received;
   p->installed = installed;
   bgp_mem_pop_heap (oldheap);
@@ -1084,7 +1085,8 @@ bgp_rib6_rpki_walk (u8 all)
 	  if (p->local)
 	    continue;
 	  st = bgp_rpki_validate6 (&rp->prefix, rp->len,
-				   bgp_rpki_origin (p->as_path, p->confed_len));
+				   bgp_rpki_origin (p->as_path, p->confed_len,
+						    p->as_set));
 	  if (st != p->rpki || (all && st == BGP_RPKI_INVALID))
 	    {
 	      if ((st == BGP_RPKI_INVALID) != (p->rpki == BGP_RPKI_INVALID) ||

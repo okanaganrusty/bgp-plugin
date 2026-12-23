@@ -1967,7 +1967,7 @@ void bgp_rpki_down (bgp_tcpc_t *c);
 void bgp_rpki_rx (bgp_tcpc_t *c);
 void bgp_rpki_tick (bgp_tcpc_t *c, f64 now);
 u8 bgp_rpki_validate (ip4_address_t *p, u8 len, u32 origin);
-u32 bgp_rpki_origin (u32 *as_path, u32 confed_len);
+u32 bgp_rpki_origin (u32 *as_path, u32 confed_len, u8 as_set);
 format_function_t format_bgp_rpki_state;
 void bgp_rib_rpki_revalidate (void);
 void bgp_rib6_rpki_walk (u8 all);
@@ -2437,6 +2437,7 @@ typedef struct
   u8 *pass_attrs;
   u32 local_pref, med;
   u8 lp_set, med_set, wk;
+  u8 as_set;		    /* the path had an AS_SET */
   u8 as_path_new, pass_new; /* vectors the policy allocated */
   u8 nh_kind;		    /* bgp_policy_nh_t */
   ip46_address_t nh;

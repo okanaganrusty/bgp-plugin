@@ -1430,7 +1430,8 @@ bgp_rib_add_entry (ip4_address_t *prefix, u8 prefix_len, bgp_rib_attrs_t *a,
   /* RPKI origin validation (bgp_rpki.c) */
   entry->rpki = from ? bgp_rpki_validate (prefix, prefix_len,
 					  bgp_rpki_origin (entry->as_path,
-							   entry->confed_len)) :
+							   entry->confed_len,
+							   entry->as_set)) :
 		       BGP_RPKI_NOT_FOUND;
   /* Flap damping: an attribute change; a path from a suppressed (peer,
    * prefix) */
@@ -1468,7 +1469,8 @@ bgp_rib_rpki_walk (u8 all)
 	  if (e->source != BGP_RIB_SOURCE_PEER)
 	    continue;
 	  st = bgp_rpki_validate (&rp->prefix, rp->prefix_len,
-				  bgp_rpki_origin (e->as_path, e->confed_len));
+				  bgp_rpki_origin (e->as_path, e->confed_len,
+						   e->as_set));
 	  if (st != e->rpki || (all && st == BGP_RPKI_INVALID))
 	    {
 	      if ((st == BGP_RPKI_INVALID) != (e->rpki == BGP_RPKI_INVALID) ||

@@ -279,9 +279,9 @@ bgp_pass_with_communities (u8 *pass, u32 *comms)
 
 /* RPKI state of the route (bgp_rpki.c) */
 static u32
-bgp_policy_rpki (bgp_pfx_t *p, u32 *as_path)
+bgp_policy_rpki (bgp_pfx_t *p, bgp_policy_route_t *r)
 {
-  u32 origin = bgp_rpki_origin (as_path, 0);
+  u32 origin = bgp_rpki_origin (r->as_path, 0, r->as_set);
   return p->is_ip6 ? bgp_rpki_validate6 (&p->addr.ip6, p->len, origin) :
 		     bgp_rpki_validate (&p->addr.ip4, p->len, origin);
 }
@@ -305,7 +305,7 @@ bgp_rpol_run (u8 *name, bgp_pfx_t *p, bgp_policy_route_t *r)
       if (!bgp_plist_match (e->m_plist, p) ||
 	  !bgp_clist_match (e->m_clist, r->pass_attrs) ||
 	  !bgp_aslist_match (e->m_aslist, r->as_path) ||
-	  (e->m_rpki && bgp_policy_rpki (p, r->as_path) != e->m_rpki - 1))
+	  (e->m_rpki && bgp_policy_rpki (p, r) != e->m_rpki - 1))
 	continue;
       if (!e->permit)
 	return 0;
@@ -423,6 +423,7 @@ bgp_policy_real_path (u32 *path, u32 confed_len)
     (r)->as_path = bgp_policy_real_path ((a)->as_path, (a)->confed_len);      \
     (r)->pass_attrs = (a)->pass_attrs;                                        \
     (r)->wk = (a)->wk;                                                        \
+    (r)->as_set = (a)->as_set;                                                \
     if ((ok_ = bgp_policy_run (peer, 1, pfx, r)))                             \
       {                                                                       \
 	if ((r)->as_path_new)                                                 \
@@ -472,12 +473,9 @@ bgp_policy_in (bgp_peer_config_t *peer, ip4_address_t *p, u8 len,
   return 1;
 }
 
-/* Outbound: 1 when the route may go to the session's peer. r (optional):
- * the route's attributes, changed by the route-policy (free with
- * bgp_policy_route_free). */
-int
-bgp_policy_out (bgp_session_t *to, ip4_address_t *p, u8 len, u32 *as_path,
-		u8 *pass_attrs, bgp_policy_route_t *r)
+static int
+bgp_policy_out_path (bgp_session_t *to, ip4_address_t *p, u8 len, u32 *as_path,
+		     u8 as_set, u8 *pass_attrs, bgp_policy_route_t *r)
 {
   bgp_policy_route_t tmp;
   bgp_peer_config_t *peer;
@@ -487,6 +485,7 @@ bgp_policy_out (bgp_session_t *to, ip4_address_t *p, u8 len, u32 *as_path,
     r = &tmp;
   clib_memset (r, 0, sizeof (*r));
   r->as_path = as_path;
+  r->as_set = as_set;
   r->pass_attrs = pass_attrs;
   if (!bgp_get_main ()->policy_out_in_use && bgp_get_main ()->ebgp_policy_off)
     return 1;
@@ -498,6 +497,16 @@ bgp_policy_out (bgp_session_t *to, ip4_address_t *p, u8 len, u32 *as_path,
   if (r == &tmp || !ok)
     bgp_policy_route_free (r);
   return ok;
+}
+
+/* Outbound: 1 when the route may go to the session's peer. r (optional):
+ * the route's attributes, changed by the route-policy (free with
+ * bgp_policy_route_free). */
+int
+bgp_policy_out (bgp_session_t *to, ip4_address_t *p, u8 len, u32 *as_path,
+		u8 *pass_attrs, bgp_policy_route_t *r)
+{
+  return bgp_policy_out_path (to, p, len, as_path, 0, pass_attrs, r);
 }
 
 /* As bgp_policy_in, for an IPv6 route */
@@ -529,6 +538,7 @@ bgp_policy_out6 (bgp_session_t *to, bgp_rib6_path_t *p, bgp_policy_route_t *r)
 
   clib_memset (r, 0, sizeof (*r));
   r->as_path = bgp_policy_real_path (p->as_path, p->confed_len);
+  r->as_set = p->as_set;
   r->pass_attrs = p->pass_attrs;
   if (!peer || bgp_policy_run (peer, 0, &pfx, r))
     return 1;
@@ -542,9 +552,9 @@ int
 bgp_policy_out_entry (bgp_session_t *to, bgp_rib_entry_t *e,
 		      bgp_policy_route_t *r)
 {
-  return bgp_policy_out (to, &e->prefix, e->prefix_len,
-			 bgp_policy_real_path (e->as_path, e->confed_len),
-			 e->pass_attrs, r);
+  return bgp_policy_out_path (to, &e->prefix, e->prefix_len,
+			      bgp_policy_real_path (e->as_path, e->confed_len),
+			      e->as_set, e->pass_attrs, r);
 }
 
 /* The next hop a route is announced with: a learned one (e), or our own (own:

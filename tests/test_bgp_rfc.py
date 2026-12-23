@@ -2611,6 +2611,38 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: not self.paths6(q), 20, "stale route kept")
         self.assertTrue(self.paths6(p) and b.ip in self.rib_path(v4, "b"))
 
+    def test_68_rpki_as_set(self):
+        """RFC 6811 2: a path that ends in an AS_SET has no origin AS, so it
+        is never valid: invalid when a ROA covers it."""
+        cli, b = self.vapi.cli, self.s["b"]
+        self.v6_peers("bd")
+        for roa in ("100.111.0.0/16 max-length 24 origin-as 65002",
+                    "2001:db8:68::/48 max-length 64 origin-as 65002"):
+            cli(f"bgp rpki roa {roa}")
+            self.addCleanup(cli, f"bgp rpki roa {roa} del")
+        cli("bgp rpki reject-invalid on")
+        self.addCleanup(cli, "bgp rpki reject-invalid off")
+        good, bad = "100.111.1.0/24", "100.111.2.0/24"
+        good6, bad6 = "2001:db8:68:1::/64", "2001:db8:68:2::/64"
+        self.announce(good, names="b", as_path=[65002])
+        self.announce(bad, names="b", as_path=[65002, [65010, 65011]])
+        self.add6("b", good6)
+        self.add6("b", bad6, as_path=[65002, [65010, 65011]])
+        self.wait_for(lambda: self.paths(bad) and self.paths6(bad6), 20,
+                      "not received")
+        self.wait_for(lambda: good in self.fib() and self.fib6_nhs(good6), 20,
+                      "valid routes not installed")
+        self.assertNotIn(bad, self.fib())
+        self.assertFalse(self.fib6_nhs(bad6))
+        # also for a route-policy
+        cli("bgp rpki reject-invalid off")
+        cli("bgp route-policy RV seq 10 permit match rpki valid")
+        self.addCleanup(cli, "bgp route-policy RV del")
+        cli(f"bgp peer filter {b.ip} in route-policy RV")
+        self.addCleanup(cli, f"bgp peer filter {b.ip} in route-policy none")
+        self.wait_for(lambda: not self.paths(bad), 20, "match rpki valid")
+        self.assertTrue(self.paths(good))
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
