@@ -305,12 +305,12 @@ class TestBGPIpv6(VppState, VppTestCase):
         if c.ip in self.cli("show bgp bmp"):
             self.cli(f"bgp bmp station {c.ip} del")
 
-    def bmp_station(self, c):
+    def bmp_station(self, c, port=1791):
         """(Re)connect c's BMP station; returns the route monitoring of the
         table dump, once it is complete for every peer and AFI/SAFI."""
         self.no_station(c)
         c.cmd("bmp_clear")
-        self.cli(f"bgp bmp station {c.ip} port 1791 retry 2")
+        self.cli(f"bgp bmp station {c.ip} port {port} retry 2")
 
         def dump():
             return [m for m in c.cmd("bmp_received")["messages"]
@@ -410,6 +410,34 @@ class TestBGPIpv6(VppState, VppTestCase):
         for i, r in enumerate(routes + [gone]):
             r["path_id"] = 70 + i
         check()
+
+    def test_27_bmp_statistics(self):
+        """Statistics Reports: the routes held from each peer, in all and by
+        AFI/SAFI; after the table dump, and again each minute."""
+        a, c = self.s["a"], self.s["c"]
+        c.cmd("bmp_start", port=1793)
+        self.addCleanup(self.no_station, c)
+        self.add6("a", P6)
+        self.add6("a", Q6)
+        self.addCleanup(a.withdraw, "203.0.113.0/24")
+        a.add("203.0.113.0/24", nexthop=self.ADDR4["a"])
+        self.installed(Q6, self.ADDR6["a"])
+        self.wait_for(lambda: "203.0.113.0/24" in self.fib(), msg="IPv4 route")
+        self.bmp_station(c, 1793)
+
+        def stats(peer):
+            return [m["stats"] for m in c.cmd("bmp_received")["messages"]
+                    if m["type"] == "stats" and m["peer"] == peer]
+        self.wait_for(lambda: all(stats(v[0]) for v in self.PEERS.values()), 10,
+                      "no Statistics Report for some peer")
+        self.assertEqual(stats(a.ip), [[[7, 3], [9, 1, 1, 1], [9, 2, 1, 2],
+                                        [9, 25, 70, 0]]])
+        self.assertEqual(stats(self.PEERS["b"][0])[0][0], [7, 0])
+        a.cmd("ipv6", op="del", prefix=Q6)
+        self.installed(Q6, None)
+        self.wait_for(lambda: len(stats(a.ip)) == 2, 70, "no second report")
+        self.assertEqual(stats(a.ip)[1][0], [7, 2])
+        self.assertRegex(self.cli("show bgp bmp"), r"sent: \d+ route monitoring, 8 stat")
 
     def reopen(self, sp, **config):
         n = sp.sessions()

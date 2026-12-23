@@ -219,7 +219,7 @@ class BmpStation:
                 ver, ln, ty = struct.unpack("!BIB", h)
                 body = _recv_exact(s, ln - 6)
                 m = {"type": self.TYPES.get(ty, ty), "version": ver}
-                if ty in (0, 2, 3):
+                if ty in (0, 1, 2, 3):
                     flags = body[1]
                     m["peer"] = str(ipaddress.IPv6Address(body[10:26]) if
                                     body[1] & 0x80 else
@@ -231,6 +231,17 @@ class BmpStation:
                     rest = body[42:]
                     if ty == 0:
                         m.update(_decode_update(rest, m["two_octet"]))
+                    elif ty == 1:
+                        # [[type, value] or [type, AFI, SAFI, value], ...]
+                        m["stats"], i = [], 4
+                        for _ in range(struct.unpack("!I", rest[:4])[0]):
+                            t, n = struct.unpack("!HH", rest[i:i + 4])
+                            v = rest[i + 4:i + 4 + n]
+                            m["stats"].append(
+                                [t, *struct.unpack("!HBQ", v)] if n == 11 else
+                                [t, int.from_bytes(v, "big")])
+                            i += 4 + n
+                        assert i == len(rest)
                     elif ty == 2:
                         m["reason"] = rest[0]
                         if rest[0] in (1, 3) and len(rest) >= 21:

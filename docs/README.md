@@ -1833,8 +1833,10 @@ the three. At most about 1 MB of this is queued at a time, so the size of the
 tables does not matter; updates received meanwhile are sent in between. Then
 Peer Up / Peer Down (with the NOTIFICATION when there was one) as sessions
 change, and every UPDATE received as pre-policy Route Monitoring. Deleting
-the station sends a Termination. `show bgp bmp`. Statistics Reports are not
-sent. RPKI caches and BMP stations are TCP clients of a second session-layer
+the station sends a Termination. `show bgp bmp`. A Statistics Report
+for each peer, after the tables and then every minute, has the number of routes
+held from it, in all and by AFI/SAFI (Stat Types 7 and 9).
+RPKI caches and BMP stations are TCP clients of a second session-layer
 application, `bgp-aux` (`bgp_tcpc.c`).
 
 **Not supported.**
@@ -2946,7 +2948,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | Redistribute connected; soft reconfiguration | rfc `test_48`, `test_36`; ipv4_tables `test_06` |
 | Redistribute static; with ADD-PATH peers; 20,000 routes | rfc `test_50`, `test_51`; stress `test_10` |
 | RPKI-RTR version 0 and 1, static ROAs, origin validation | rfc `test_31`, `test_43` |
-| BMP | rfc `test_32`; the table dump: ipv6 `test_07`–`test_09` |
+| BMP | rfc `test_32`; the table dump: ipv6 `test_07`–`test_09`; statistics: ipv6 `test_27` |
 | Received / advertised counts and lists match the peers' tables | rfc `test_35` |
 | Type 3 route by hand (`bgp evpn announce imet`) | rfc `test_49` |
 | Searching EVPN routes: MAC, IP, multicast; VNI, RD, route target, prefix, type | protocol `test_15`–`test_17`; `test_18` |

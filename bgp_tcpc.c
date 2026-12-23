@@ -415,6 +415,8 @@ bgp_tcpc_tick (f64 now)
 	bgp_tcpc_tx (c); /* should the notification have been missed */
       if (c->kind == BGP_TCPC_RTR)
 	bgp_rpki_tick (c, now);
+      else
+	bgp_bmp_tick (c, now);
     }
 }
 

@@ -536,6 +536,7 @@ typedef struct
   u32 *bmp_dump;
   u8 bmp_dump_table;
   u32 bmp_dump_next;
+  f64 bmp_stats_at; /* next Statistics Reports */
 } bgp_tcpc_t;
 
 /* Route flap damping (bgp_damp.c): one (peer, prefix) */
@@ -2009,6 +2010,7 @@ void bgp_bmp_notification (bgp_session_t *s, u8 *pdu, u32 len, u8 tx);
 void bgp_bmp_route_monitor (bgp_session_t *s, u8 *pdu, u32 len);
 void bgp_bmp_down (bgp_tcpc_t *c);
 void bgp_bmp_tx (bgp_tcpc_t *c);
+void bgp_bmp_tick (bgp_tcpc_t *c, f64 now);
 void bgp_bmp_rx (bgp_tcpc_t *c);
 int bgp_damp_event (bgp_session_t *s, ip4_address_t *p, u8 len, u32 penalty);
 f64 bgp_damp_decay (bgp_damp_t *d, f64 now);

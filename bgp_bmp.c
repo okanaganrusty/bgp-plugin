@@ -15,6 +15,9 @@
  *   from then on: Peer Up / Peer Down as sessions change, and each UPDATE
  *     received as pre-policy Route Monitoring (the UPDATE as it came, A flag
  *     when the session uses 2-octet AS numbers);
+ *   after the dump, and every BMP_STATS_INTERVAL s: a Statistics Report for
+ *     each Established peer, with the number of routes we hold from it (Stat
+ *     Type 7) and the same for each AFI/SAFI (9);
  *   Termination when the station is deleted.
  * Stations are not read from (RFC 7854 3.3); what they send is dropped.
  * Peer Up carries 0 for the TCP ports (not kept by the plugin).
@@ -35,6 +38,8 @@
 /* The table dump waits while this much is queued: far less than what
  * bgp_tcpc_send resets a station for */
 #define BMP_DUMP_BACKLOG (1 << 20)
+
+#define BMP_STATS_INTERVAL 60
 
 /* Tables of the dump, in this order */
 #define BMP_DUMP_IPV4 0
@@ -482,6 +487,73 @@ bgp_bmp_tx (bgp_tcpc_t *c)
     }
 }
 
+/* A Statistics Report (RFC 7854 4.8). Only what we count as the RFC means it:
+ * no Stat Type for the drops by our limits, for example. */
+static u8 *
+bmp_stats_msg (bgp_session_t *s, bgp_peer_counters_t *n)
+{
+  struct
+  {
+    u8 on;
+    u16 afi;
+    u8 safi;
+    u32 routes;
+  } fam[] = {
+    { s->mp_reach_ipv4_unicast, BGP_AFI_IPV4, BGP_SAFI_UNICAST, n->ipv4_routes },
+    { s->mp_reach_ipv6_unicast, BGP_AFI_IPV6, BGP_SAFI_UNICAST, n->ipv6_routes },
+    { s->mp_evpn, BGP_AFI_L2VPN, BGP_SAFI_EVPN, n->evpn_routes },
+  };
+  u8 *m = bmp_peer_hdr (bmp_begin (BMP_STATS), s, 0), t[15];
+  u32 count = 1;
+  u64 total = 0;
+
+  for (int i = 0; i < ARRAY_LEN (fam); i++)
+    if (fam[i].on)
+      {
+	total += fam[i].routes;
+	count++;
+      }
+  count = clib_host_to_net_u32 (count);
+  vec_add (m, (u8 *) &count, 4);
+  /* Type, length, 64-bit gauge */
+  total = clib_host_to_net_u64 (total);
+  t[0] = 0, t[1] = 7, t[2] = 0, t[3] = 8;
+  clib_memcpy (t + 4, &total, 8);
+  vec_add (m, t, 12);
+  for (int i = 0; i < ARRAY_LEN (fam); i++)
+    if (fam[i].on)
+      {
+	/* Type, length, AFI, SAFI, gauge */
+	u64 v = clib_host_to_net_u64 (fam[i].routes);
+	t[1] = 9, t[3] = 11, t[4] = 0, t[5] = fam[i].afi, t[6] = fam[i].safi;
+	clib_memcpy (t + 7, &v, 8);
+	vec_add (m, t, 15);
+      }
+  return m;
+}
+
+/* bgp-process, every second */
+void
+bgp_bmp_tick (bgp_tcpc_t *c, f64 now)
+{
+  bgp_session_t *s;
+
+  if (c->state != BGP_TCPC_UP || vec_len (c->bmp_dump) || now < c->bmp_stats_at)
+    return;
+  c->bmp_stats_at = now + BMP_STATS_INTERVAL;
+  bgp_foreach_session (s)
+    {
+      bgp_peer_config_t *peer = bgp_peer_lookup (&s->remote_addr);
+      u8 *m;
+
+      if (s->state != BGP_STATE_ESTABLISHED || !peer || c->state != BGP_TCPC_UP)
+	continue;
+      m = bmp_stats_msg (s, &peer->counters);
+      bmp_send_one (c, m);
+      vec_free (m);
+    }
+}
+
 /* The station is up: Initiation, every Established peer, their routes */
 void
 bgp_bmp_up (bgp_tcpc_t *c)
@@ -515,6 +587,7 @@ bgp_bmp_up (bgp_tcpc_t *c)
   vec_reset_length (c->bmp_dump);
   c->bmp_dump_table = 0;
   c->bmp_dump_next = 0;
+  c->bmp_stats_at = 0;
   bgp_foreach_session (s)
     {
       if (s->state != BGP_STATE_ESTABLISHED || c->state != BGP_TCPC_UP)
@@ -618,9 +691,9 @@ BGP_CLI (bgp_show_bmp_command, "show bgp bmp", "show bgp bmp")
       n++;
       vlib_cli_output (vm, "  station %U", format_bgp_tcpc, c);
       vlib_cli_output (vm,
-		       "    sent: %u route monitoring, %u peer down, %u peer "
-		       "up, %u initiation, %u termination",
-		       c->bmp_msgs[0], c->bmp_msgs[2], c->bmp_msgs[3],
+		       "    sent: %u route monitoring, %u statistics, %u peer "
+		       "down, %u peer up, %u initiation, %u termination",
+		       c->bmp_msgs[0], c->bmp_msgs[1], c->bmp_msgs[2], c->bmp_msgs[3],
 		       c->bmp_msgs[4], c->bmp_msgs[5]);
     }
   if (!n)
