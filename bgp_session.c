@@ -40,6 +40,13 @@ bgp_session_alloc (u32 thread_index)
 
   if (!wrk)
     return 0;
+  /* VPP aborts when a fixed pool is full. bgp_ctl_peer_add keeps us below. */
+  if (pool_elts (wrk->session_pool) >= BGP_MAX_PEERS)
+    {
+      vlib_log_err (bgp_get_main ()->log_class, "no room for a session: %u",
+		    BGP_MAX_PEERS);
+      return 0;
+    }
   pool_get_aligned (wrk->session_pool, session, CLIB_CACHE_LINE_BYTES);
   clib_memset (session, 0, sizeof (*session));
 

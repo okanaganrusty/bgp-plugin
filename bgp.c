@@ -303,7 +303,7 @@ bgp_enable (vlib_main_t *vm)
       if (!wrk->session_pool)
 	{
 	  clib_mem_heap_t *oldheap = bgp_mem_push_heap ();
-	  pool_init_fixed (wrk->session_pool, 256);
+	  pool_init_fixed (wrk->session_pool, BGP_MAX_PEERS);
 	  bgp_mem_pop_heap (oldheap);
 	}
 
@@ -532,6 +532,8 @@ bgp_ctl_peer_add (bgp_ctl_peer_t *a)
   if (bgp_peer_lookup (&a->remote))
     return clib_error_return (0, "peer %U already exists", format_bgp_addr,
 			      &a->remote);
+  if (vec_len (bm->peers) >= BGP_MAX_PEERS)
+    return clib_error_return (0, "at most %u peers", BGP_MAX_PEERS);
   if (a->hold_time > 65535 || (a->hold_time != 0 && a->hold_time < 3))
     return clib_error_return (0, "hold-time must be 0 or 3-65535");
   if (a->connect_retry == 0 || a->connect_retry > 65535)

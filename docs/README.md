@@ -3119,8 +3119,8 @@ off the workers that carry dataplane traffic, steer it in VPP:
   chosen worker would also need the timers (`bgp-process`), the CLI and the
   API to hand off to that worker. Not done yet.
 - **Session pool size.** All `bgp_session_t` now live in the main thread's
-  pool (`pool_init_fixed (..., 256)` in `bgp_enable`), so at most 256
-  sessions.
+  pool, which has a fixed size (`BGP_MAX_PEERS`, 256), and there is one per
+  peer: a 257th peer, configured or a dynamic neighbor, is refused.
 - **One RPC per rx notification.** Each data arrival on the worker posts one
   event to the main thread. Fine for BGP message rates; batch per worker if a
   profile shows otherwise.

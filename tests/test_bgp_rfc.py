@@ -2448,6 +2448,26 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: len((b.route(agg) or {"communities": []})
                                   ["communities"]) == 400, 20, "aggregate")
 
+    def test_62_peer_limit(self):
+        """256 peers, with a session each; the next one is refused."""
+        cli, extra = self.vapi.cli, []
+        def drop():
+            for ip in extra:
+                cli(f"bgp peer delete {ip}")
+        self.addCleanup(drop)
+        for i in range(256 - len(self.PEERS)):
+            ip = f"10.66.{i // 200}.{i % 200 + 1}"
+            cli(f"bgp peer add remote {ip} remote-as 65100 mode active")
+            extra.append(ip)
+            cli(f"bgp peer connect {ip}")
+        self.assertIn("at most 256 peers", self._cli_err(
+            "bgp peer add remote 10.67.0.1 remote-as 65100"))
+        cli(f"bgp peer delete {extra.pop()}")
+        cli("bgp peer add remote 10.67.0.1 remote-as 65100 mode active")
+        extra.append("10.67.0.1")
+        cli("bgp peer connect 10.67.0.1")
+        self.assertIn("Established", self.peer_row(self.s["a"].ip))
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
