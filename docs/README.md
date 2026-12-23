@@ -180,6 +180,8 @@ what each one is for, and what you lose without it.
 | `bd_change_callback.patch` | Adds `bd_register_change_callback`: VPP tells the plugin when a bridge domain is created, or is about to be deleted. | New bridge domains are found by polling, within a second. **A bridge domain with EVPN tunnels can't be deleted**: VPP refuses to delete one that has members, and BGP's tunnels are members. Remove its VNI first (`bgp l2vpn evpn vni <vni> bd <bd> del`). See [Bridge domains that come and go](#bridge-domains-that-come-and-go). |
 | `l2fib_age_minute_boundary.patch` | VPP bug fix: the MAC ager ages out MACs that are carrying traffic when its scan crosses a minute boundary. | Busy local MACs are deleted and re-learned about once a minute. BGP sees each one go and come back, so it **withdraws and announces them again to every peer**, and remote sites flood their traffic in between. Steady churn across the fabric on a busy node. |
 | `adj_l2_rewrite_headroom.patch` | VPP bug fix: the L2 rewrite and midchain nodes write past the buffer headroom when a packet loops through tunnel encapsulation. With it, such a packet is dropped. | A forwarding loop through tunnels (for example a misconfiguration) **can crash VPP**: an assertion in a debug build, a fault later in a release build. More likely with many VXLAN and MPLS tunnels. |
+| `adj_delegate_walk_reentry.patch` | VPP bug fix: a change of a BFD session could walk the FIB without end. | With EVPN over MPLS and BFD to the same neighbor, **VPP's main thread hangs** when the BFD session goes down or is deleted. |
+| `bfd_admin_down_forwarding.patch` | VPP fix: BFD that is turned off (AdminDown, here or at the peer) no longer blocks the neighbor (RFC 5882 3.2). | `bgp peer bfd <ip> off` stops traffic to the peer for about 3 s. |
 | `l2fib_learn_count_warning.patch` | Removes a VPP warning that is logged on almost every learned MAC when MAC events are on (the counts it warns about are corrected by the next scan). | Log noise only. |
 | `l2fib_export_entry_api.patch` | Exports the L2 FIB entry API (`l2fib_main`, `l2fib_add_entry`, `l2fib_del_entry`). | Nothing on 26.10, where libvnet exports every symbol. |
 
@@ -188,7 +190,7 @@ what each one is for, and what you lose without it.
 they prevent fabric-wide churn and a VPP crash. With none of the patches the
 plugin still builds and runs, with EVPN over MPLS and IPv4/IPv6 unicast only.
 
-**On 27.02** the set has the patches above, and four more. From "vnet: use
+**On 27.02** the set has the patches above, and the ones below. From "vnet: use
 hidden visibility with explicit exports" (9c6b61f4b) libvnet exports only
 `__clib_export` symbols, so the export patches become required:
 

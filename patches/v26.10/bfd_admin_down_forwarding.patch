@@ -1,0 +1,22 @@
+Subject: [PATCH] bfd: AdminDown does not take the adjacency down
+
+RFC 5882 section 3.2: AdminDown is not a failure of the path. Do not stop
+forwarding to the neighbour when BFD is turned off here or there.
+---
+diff --git a/src/vnet/adj/adj_bfd.c b/src/vnet/adj/adj_bfd.c
+index 5597e38d9..69a3bb9e7 100644
+--- a/src/vnet/adj/adj_bfd.c
++++ b/src/vnet/adj/adj_bfd.c
+@@ -212,7 +212,11 @@ adj_bfd_notify (bfd_listen_event_e event,
+ 
+         if (NULL != abd)
+         {
+-            abd->abd_state = adj_bfd_bfd_state_to_fib(session->local_state);
++            /* AdminDown, here or at the peer, is not a failure: RFC 5882 3.2 */
++            abd->abd_state = (session->local_state == BFD_STATE_admin_down ||
++                              session->remote_state == BFD_STATE_admin_down ?
++                              ADJ_BFD_STATE_UP :
++                              adj_bfd_bfd_state_to_fib(session->local_state));
+             adj_bfd_update_walk(ai);
+         }
+         /*

@@ -345,10 +345,8 @@ class PairTests(VppPair):
                 n.cli(f"bgp l2vpn evpn vni {vni} bd {bd} encap {encap}{label}")
             n.cli(f"bgp l2vpn evpn l3vni {L3VNI} bd 920 bvi loop1 encap {encap}")
 
-    def test_18_evpn_over_mpls(self):
-        """Both VPPs switch their VNIs to MPLS while the session is up, each
-        with its own labels: learned MACs, unicast, flooding, VNI isolation and
-        Type 5 routing work over labels; then back to VXLAN."""
+    def mpls_core(self):
+        """The VNIs over MPLS, and what it takes on the link"""
         self.set_encap("mpls")
         self.addCleanup(self.set_encap, "vxlan")
         for n in self.nodes:
@@ -358,6 +356,12 @@ class PairTests(VppPair):
             lsp = f"{n.peer.vtep}/32 via {n.peer.ip4} memif1/0 out-labels 3"
             n.cli(f"ip route add {lsp}")
             self.addCleanup(n.cli_quiet, f"ip route del {lsp}")
+
+    def test_18_evpn_over_mpls(self):
+        """Both VPPs switch their VNIs to MPLS while the session is up, each
+        with its own labels: learned MACs, unicast, flooding, VNI isolation and
+        Type 5 routing work over labels; then back to VXLAN."""
+        self.mpls_core()
         for k, (n, peer) in enumerate(self.both_ways()):
             for i, vni in enumerate(n.bds):
                 want = f"mpls label {1000 * (2 - k) + i}"
@@ -488,7 +492,7 @@ class PairTests(VppPair):
                       10, "VPP-A: BFD not up again")
         self.check_l2_traffic(0x17)
 
-    def test_18_bfd_change(self):
+    def test_19_bfd_change(self):
         """New BFD timers, and BFD turned off on one side, keep the BGP session;
         the other side stops using BFD, and it comes back when turned on."""
         self.a.cli(f"clear bgp session {self.b.ip}")
@@ -512,13 +516,38 @@ class PairTests(VppPair):
         stays_up(3, "after new timers")
         self.assertIn("BFD: up,", bfd(self.a))
         self.a.cli(f"bgp peer bfd {self.b.ip} off")
-        stays_up(10, "after BFD off")
+        stays_up(3, "after BFD off")
+        # The peer has been told (AdminDown): forwarding goes on
+        # (bfd_admin_down_forwarding.patch)
+        self.check_l2_traffic(0x19)
+        stays_up(7, "after BFD off")
         self.assertIn("no answer from the peer", bfd(self.b))
         for n in self.nodes:
             self.assertNotIn(str(n.peer.ip), n.cli("show bfd sessions"),
                              f"{n}: BFD session not deleted")
         turn_on()
-        self.check_l2_traffic(0x18)
+        self.check_l2_traffic(0x1a)
+
+    def test_20_bfd_with_mpls(self):
+        """BFD up, down and gone while MPLS tunnels use the neighbor: VPP was
+        stuck in a FIB walk (adj_delegate_walk_reentry.patch)."""
+        self.mpls_core()
+        for n in self.nodes:
+            self.wait_for(lambda: n.cli("show bgp l2vpn evpn dataplane")
+                          .count(" installed") >= 2, msg=f"{n}: no MPLS tunnels")
+            n.cli(f"bgp peer bfd {n.peer.ip} on interval 100 multiplier 3")
+            self.addCleanup(n.cli, f"bgp peer bfd {n.peer.ip} off")
+        for n in self.nodes:
+            self.wait_for(lambda: "BFD: up," in n.cli(f"show bgp peer {n.peer.ip}"),
+                          12, f"{n}: BFD not up")
+        self.a.cli(f"bgp peer bfd {self.b.ip} off")
+        for n in self.nodes:
+            self.wait_for(lambda: str(n.peer.ip) not in n.cli("show bfd sessions"),
+                          15, f"{n}: BFD session not deleted")
+            self.wait_for(lambda: "no LSP" not in
+                          n.cli("show bgp l2vpn evpn dataplane"),
+                          msg=f"{n}: MPLS tunnel down")
+        self.wait_established()
 
 
 class TestBGPVppPairEbgp(PairTests, VppTestCase):

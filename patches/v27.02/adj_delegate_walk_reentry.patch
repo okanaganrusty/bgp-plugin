@@ -1,0 +1,56 @@
+Subject: [PATCH] adj: no endless walk when the state of a BFD session changes
+
+A change of a BFD session walks the children of its adjacency. An L2 MPLS
+tunnel among them makes an MPLS adjacency for the same neighbour while it
+restacks. A new one starts the walk again from the IP adjacency, and so on: the
+main thread hangs. Make that adjacency before the walk, and do not walk
+re-entrantly, as in adj_nbr_update_rewrite_internal.
+---
+diff --git a/src/vnet/adj/adj_delegate.c b/src/vnet/adj/adj_delegate.c
+index 0d743332a..d316dc6b7 100644
+--- a/src/vnet/adj/adj_delegate.c
++++ b/src/vnet/adj/adj_delegate.c
+@@ -7,6 +7,7 @@
+ #include <vnet/adj/adj.h>
+ #include <vnet/adj/adj_internal.h>
+ #include <vnet/fib/fib_walk.h>
++#include <vnet/adj/adj_nbr.h>
+ 
+ /*
+  * The per-type vector of virtual function tables
+@@ -183,7 +184,35 @@ adj_delegate_changed (adj_index_t ai)
+         .fnbw_reason = FIB_NODE_BW_REASON_FLAG_ADJ_UPDATE,
+     };
+ 
++
++    /*
++     * An L2 MPLS tunnel among the children makes an MPLS adjacency for the same
++     * neighbour while it restacks. If that is a new one, it starts this walk
++     * again, without end. So make it here and keep it during the walk.
++     */
++    ip_adjacency_t *adj = adj_get(ai);
++    adj_index_t mpls_ai = ADJ_INDEX_INVALID;
++
++    if (ADJ_FLAG_SYNC_WALK_ACTIVE & adj->ia_flags)
++        return;
++    adj_lock(ai);
++    if ((IP_LOOKUP_NEXT_REWRITE == adj->lookup_next_index ||
++         IP_LOOKUP_NEXT_ARP == adj->lookup_next_index) &&
++        VNET_LINK_MPLS != adj->ia_link)
++    {
++        ip46_address_t nh = adj->sub_type.nbr.next_hop;
++
++        mpls_ai = adj_nbr_add_or_lock(adj->ia_nh_proto, VNET_LINK_MPLS, &nh,
++                                      adj->rewrite_header.sw_if_index);
++    }
++    adj_get(ai)->ia_flags |= ADJ_FLAG_SYNC_WALK_ACTIVE;
++
+     fib_walk_sync(FIB_NODE_TYPE_ADJ, ai, &ctx);
++
++    adj_get(ai)->ia_flags &= ~ADJ_FLAG_SYNC_WALK_ACTIVE;
++    if (ADJ_INDEX_INVALID != mpls_ai)
++        adj_unlock(mpls_ai);
++    adj_unlock(ai);
+ }
+ 
+ u8*
