@@ -1737,7 +1737,10 @@ engine. A secret is never shown or logged by the plugin, but VPP's API trace,
 when it is on, records `bgp_peer_tcp_key_add_del` as sent.
 
 **Extended Messages (RFC 8654).** Always offered. When both ends have it,
-messages other than OPEN and KEEPALIVE can be up to 65535 octets.
+messages other than OPEN and KEEPALIVE can be up to 65535 octets. A route
+whose UPDATE is longer than the peer takes (a very long AS_PATH with many
+route targets and communities) is not sent to that peer: it is withdrawn if the
+peer had it, and a warning is logged.
 
 **Shutdown communication (RFC 9003).** `bgp peer disable <ip> message
 <text>` and `clear bgp session <ip> message <text>` put the text in the
@@ -2901,7 +2904,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | 4-octet AS, AS4_PATH, AS4_AGGREGATOR | rfc `test_01`–`test_03`, `test_45` |
 | Graceful Restart helper: End-of-RIB, stale-path time, restart time, F bit, family missing; EVPN | rfc `test_10`, `test_11`, `test_41`, `test_42` |
 | Long-Lived Graceful Restart helper | rfc `test_18` |
-| Shutdown communication; Extended Messages; GTSM | rfc `test_22`, `test_23`, `test_24` |
+| Shutdown communication; Extended Messages; GTSM | rfc `test_22`, `test_23`, `test_61`, `test_24` |
 | BFD | vpp_pair `test_17` |
 | IPv6 sessions: active, passive, unknown refused, addresses, GTSM, BMP | ipv6 `test_01`–`test_03`, `test_06`, `test_07`; two VPPs: vpp_pair (IPv6 class) |
 | TCP-MD5, TCP-AO, key rollover | auth `test_01`–`test_05`; two VPPs: auth (pair classes) |

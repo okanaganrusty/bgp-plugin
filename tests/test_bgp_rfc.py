@@ -2413,6 +2413,41 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.assertEqual(list(v.bgp_peer_group_dump()) +
                          list(v.bgp_listen_range_dump()), [])
 
+    def test_61_update_too_long(self):
+        """A route whose UPDATE is over 4096 octets goes to an Extended
+        Message peer; from the others it is withdrawn (RFC 8654 4)."""
+        a, b, c = (self.s[n] for n in "abc")
+        for n in "ac":
+            self.addCleanup(self.reset_peer, n, True, ext_msg=False)
+            self.reset_peer(n, True, ext_msg=True)
+        p = "100.101.1.0/24"
+        self.announce(p, names="a")
+        self.wait_for(lambda: b.route(p) and c.route(p), 20, "short route")
+        path = [AS4] + [64000 + i for i in range(253)]
+        self.announce(p, names="a", as_path=path,
+                      rts=[f"65001:{i}" for i in range(250)],
+                      raw="d06307d0" + "ab" * 2000)
+        self.wait_for(lambda: (c.route(p) or {}).get("as_path") ==
+                      [65000] + path, 20, "c: long route")
+        self.assertEqual(len(c.route(p)["rts"]), 250)
+        self.wait_for(lambda: not b.route(p), 20, "b: not withdrawn")
+        self.assertIn("Established", self.peer_row(b.ip))
+        self.announce(p, names="a")
+        self.wait_for(lambda: b.route(p), 20, "b: short route again")
+
+        # An aggregate with a policy's communities (it had 1024 octets)
+        cli, agg = self.vapi.cli, "100.101.0.0/16"
+        comms = [f"65000:{i}" for i in range(1, 401)]
+        cli("bgp route-policy BIG seq 10 permit " +
+            " ".join(f"set community add {x}" for x in comms))
+        self.addCleanup(cli, "bgp route-policy BIG del")
+        cli(f"bgp peer filter {b.ip} out route-policy BIG")
+        self.addCleanup(cli, f"bgp peer filter {b.ip} out route-policy none")
+        cli(f"bgp ipv4-unicast aggregate {agg}")
+        self.addCleanup(cli, f"bgp ipv4-unicast aggregate {agg} del")
+        self.wait_for(lambda: len((b.route(agg) or {"communities": []})
+                                  ["communities"]) == 400, 20, "aggregate")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

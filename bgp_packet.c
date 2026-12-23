@@ -774,6 +774,40 @@ bgp_put_ipv4_nlri (bgp_session_t *session, u8 *buffer, u32 offset,
   return offset;
 }
 
+/* A buffer to build an UPDATE in: room for the longest one we can make, with
+ * these pass-on attributes (the route-policy's communities included; no other
+ * part grows without a limit). Without them: two AS_PATH segments of 255 ASNs
+ * and AS4_PATH (3100), 255 route targets (2044), the rest (under 500). It can
+ * be longer than the peer takes: bgp_update_fits. Main thread only, valid
+ * until the next call. */
+#define BGP_UPDATE_BUFFER_FIXED 8192
+
+static u8 *
+bgp_update_buffer (u8 *pass_attrs)
+{
+  static u8 *buffer;
+
+  vec_validate (buffer, BGP_UPDATE_BUFFER_FIXED + vec_len (pass_attrs));
+  return buffer;
+}
+
+/* May the peer get an UPDATE of len octets? 4096, or 65535 when both ends have
+ * the Extended Message capability (RFC 8654). If not the route is not sent,
+ * and what the peer had is withdrawn (RFC 8654 4). */
+static int
+bgp_update_fits (bgp_session_t *session, u32 len)
+{
+  u32 max = session->ext_msg ? BGP_MAX_EXT_MESSAGE_SIZE : BGP_MAX_MESSAGE_SIZE;
+
+  if (len <= max)
+    return 1;
+  vlib_log_warn (bgp_get_main ()->log_class,
+		 "a route is not sent to %U: its UPDATE has %u octets, the "
+		 "peer takes %u",
+		 format_bgp_addr, &session->remote_addr, len, max);
+  return 0;
+}
+
 /* The attributes end at attrs_end, the UPDATE at offset: fill in the lengths
  * and send it */
 static void
@@ -814,7 +848,7 @@ bgp_send_update_announce (bgp_session_t *session, bgp_prefix_t *prefix)
 		       &pr))
     return;
 
-  u8 buffer[4096];
+  u8 *buffer = bgp_update_buffer (pr.pass_attrs);
   u32 offset = BGP_UPDATE_ATTRS, attrs_end;
 
   /* Only to peers that negotiated IPv4 unicast. */
@@ -853,6 +887,11 @@ bgp_send_update_announce (bgp_session_t *session, bgp_prefix_t *prefix)
   /* Our own route is path ID 0 for an ADD-PATH peer */
   offset = bgp_put_ipv4_nlri (session, buffer, offset, prefix->prefix,
 			      prefix->prefix_len, 0);
+  if (!bgp_update_fits (session, offset))
+    {
+      bgp_send_update_withdraw (session, &prefix->prefix, prefix->prefix_len);
+      return;
+    }
 
   /* Detailed logging for debugging route advertisements */
   const char *origin_str = (prefix->origin == 0) ? "IGP" :
@@ -1671,13 +1710,27 @@ bgp_evpn_export_rts (u32 vni)
   return rts;
 }
 
+/* No route target starts after this offset: what follows them in an EVPN UPDATE
+ * (under 200 octets) must fit in 4096 too */
+#define BGP_EVPN_RTS_END 3800
+
 static u32
 bgp_evpn_put_rts (u8 *buffer, u32 offset, u32 vni)
 {
   bgp_ext_community_t *rts = bgp_evpn_export_rts (vni), *rt;
 
   vec_foreach (rt, rts)
-    offset = bgp_evpn_put_rt (buffer, offset, rt);
+    {
+      if (offset > BGP_EVPN_RTS_END)
+	{
+	  vlib_log_warn (bgp_get_main ()->log_class,
+			 "EVPN: VNI %u: too many route targets for one UPDATE, "
+			 "the last %u are not sent",
+			 vni, (u32) (vec_end (rts) - rt));
+	  break;
+	}
+      offset = bgp_evpn_put_rt (buffer, offset, rt);
+    }
   vec_free (rts);
   return offset;
 }
@@ -3265,7 +3318,7 @@ void
 bgp_send_aggregate_announce (bgp_session_t *session, bgp_aggregate_t *a)
 {
   bgp_main_t *bm = bgp_get_main ();
-  u8 buffer[1024];
+  u8 *buffer;
   u32 offset = BGP_UPDATE_ATTRS, attrs_end, as = session->local_as;
   ip4_address_t none = { 0 };
   bgp_policy_route_t pr;
@@ -3273,6 +3326,7 @@ bgp_send_aggregate_announce (bgp_session_t *session, bgp_aggregate_t *a)
   if (!session->mp_reach_ipv4_unicast || !session->local_ip4.as_u32 ||
       !bgp_policy_out (session, &a->prefix, a->len, 0, 0, &pr))
     return;
+  buffer = bgp_update_buffer (pr.pass_attrs);
   offset = bgp_put_origin (buffer, offset, 0 /* IGP */);
   offset = bgp_put_as_path_local_pref (session, buffer, offset, pr.as_path,
 				       pr.lp_set ? (i64) pr.local_pref : -1);
@@ -3305,6 +3359,11 @@ bgp_send_aggregate_announce (bgp_session_t *session, bgp_aggregate_t *a)
   bgp_policy_route_free (&pr);
   attrs_end = offset;
   offset = bgp_put_ipv4_nlri (session, buffer, offset, a->prefix, a->len, 0);
+  if (!bgp_update_fits (session, offset))
+    {
+      bgp_send_update_withdraw (session, &a->prefix, a->len);
+      return;
+    }
   bgp_update_send (session, buffer, attrs_end, offset);
 }
 
@@ -3351,7 +3410,7 @@ bgp_send_ipv6_announce (bgp_session_t *s, bgp_rib6_path_t *p,
 			bgp_policy_route_t *r, u32 path_id)
 {
   u8 ap = s->addpath_tx_ipv6 ? 4 : 0;
-  u8 buffer[4096];
+  u8 *buffer = bgp_update_buffer (r->pass_attrs);
   u32 offset = BGP_UPDATE_ATTRS;
   ip6_address_t nh;
   u8 bytes = (p->len + 7) / 8;
@@ -3399,6 +3458,8 @@ bgp_send_ipv6_announce (bgp_session_t *s, bgp_rib6_path_t *p,
   if (!p->local)
     offset = bgp_rr_put (s, p->from_ibgp, p->pass_attrs, p->peer_bgp_id,
 			 buffer, offset);
+  if (!bgp_update_fits (s, offset))
+    return 0; /* the caller withdraws what the peer had */
   bgp_update_send (s, buffer, offset, offset);
   return 1;
 }
@@ -3566,7 +3627,7 @@ bgp_mrai_reset (bgp_session_t *s)
 void
 bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
 {
-  u8 buffer[4096];
+  u8 *buffer;
   u32 offset = BGP_UPDATE_ATTRS, attrs_end;
 
   /* MRAI (not with ADD-PATH send) */
@@ -3584,6 +3645,7 @@ bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
   if (!session->mp_reach_ipv4_unicast ||
       !bgp_policy_out_entry (session, entry, &pr))
     return;
+  buffer = bgp_update_buffer (pr.pass_attrs);
 
   offset = bgp_put_origin (buffer, offset, entry->origin);
 
@@ -3636,6 +3698,13 @@ bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
   /* ADD-PATH: the path ID is the path's index + 1 (bgp_rib.c) */
   offset = bgp_put_ipv4_nlri (session, buffer, offset, entry->prefix, entry->prefix_len,
 			      entry - bgp_get_main ()->rib_table.entries + 1);
+  if (!bgp_update_fits (session, offset))
+    {
+      bgp_send_update_withdraw_id (
+	session, &entry->prefix, entry->prefix_len,
+	entry - bgp_get_main ()->rib_table.entries + 1);
+      return;
+    }
 
   if (session->batching)
     {
