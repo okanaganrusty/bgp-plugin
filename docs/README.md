@@ -1770,7 +1770,9 @@ it in paths sent; `prepend-inbound` puts it in front of received paths.
 [summary-only]`: while a more specific prefix has a best path, we announce
 the aggregate (ORIGIN IGP, our AS, our next hop, ATOMIC_AGGREGATE, AGGREGATOR
 with our AS and router-id). With `summary-only` the more specific prefixes
-are not sent to peers (they stay in the FIB). `show bgp aggregates`.
+are not sent to peers (they stay in the FIB). A learned route for the
+aggregate's own prefix is sent only while the aggregate is not active; `bgp
+announce` of that prefix is sent instead of both. `show bgp aggregates`.
 
 **MRAI and batching.** `bgp peer mrai <ip> <s>` (default 0): a prefix is
 advertised to the peer at most once per interval; changes within it are

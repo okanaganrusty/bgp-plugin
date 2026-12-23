@@ -1992,6 +1992,9 @@ void bgp_damp_tick (f64 now);
 void bgp_rib_damp_mark (ip46_address_t *peer, ip4_address_t *p, u8 len,
 			u8 on);
 int bgp_agg_suppressed (ip4_address_t *p, u8 len);
+int bgp_agg_is_active (ip4_address_t *p, u8 len, bgp_session_t *s);
+void bgp_agg_readvertise (ip4_address_t *p, u8 len);
+u8 bgp_ipv4_is_own (ip4_address_t *prefix, u8 len, bgp_session_t *s);
 void bgp_agg_recount (void);
 void bgp_agg_advertise_all (bgp_session_t *s);
 void bgp_send_aggregate_announce (bgp_session_t *s, bgp_aggregate_t *a);

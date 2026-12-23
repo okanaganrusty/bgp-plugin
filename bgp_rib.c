@@ -807,19 +807,28 @@ bgp_rib_may_advertise (bgp_session_t *to, u32 from_session_index, u8 from_ibgp,
 	 bgp_rr_may_reflect (from_session_index, to);
 }
 
-/* A prefix we announce ourselves: the peer gets that route, not a learned one
- * (unless its table is not advertised, or it is a static route the peer did
- * not ask for). */
-static u8
-bgp_rib_prefix_is_announced (bgp_rib_prefix_t *rp, bgp_session_t *s)
+/* A prefix we announce ourselves: the peer gets that route, not an aggregate
+ * or a learned one (unless its table is not advertised, or it is a static
+ * route the peer did not ask for). */
+u8
+bgp_ipv4_is_own (ip4_address_t *prefix, u8 len, bgp_session_t *s)
 {
   bgp_prefix_t *p;
 
   /* default-originate: our 0.0.0.0/0 for that peer (bgp_redist.c) */
-  if (!rp->prefix_len && bgp_default_originated (s, 0))
+  if (!len && bgp_default_originated (s, 0))
     return 1;
-  p = bgp_prefix_pool_find (&rp->prefix, rp->prefix_len);
+  p = bgp_prefix_pool_find (prefix, len);
   return p && bgp_ipv4_prefix_is_advertised (p) && bgp_prefix_for_peer (p, s);
+}
+
+/* The peer has a route of ours for the prefix, not the learned one: its own
+ * announcement, or an aggregate */
+static u8
+bgp_rib_prefix_is_announced (bgp_rib_prefix_t *rp, bgp_session_t *s)
+{
+  return bgp_ipv4_is_own (&rp->prefix, rp->prefix_len, s) ||
+	 bgp_agg_is_active (&rp->prefix, rp->prefix_len, s);
 }
 
 /* Tell every peer about the (new) best path: announce it, or withdraw what we
@@ -847,7 +856,7 @@ bgp_rib_advertise_prefix (bgp_rib_prefix_t *rp)
     {
       if (session->state != BGP_STATE_ESTABLISHED ||
 	  session->addpath_tx_ipv4 ||
-	  ((own || !rp->prefix_len) &&
+	  ((own || !rp->prefix_len || vec_len (bm->aggregates)) &&
 	   bgp_rib_prefix_is_announced (rp, session)))
 	continue;
       if (best &&
@@ -976,13 +985,15 @@ bgp_rib_addpath_update (bgp_rib_prefix_t *rp, u32 changed, u8 all)
   bgp_mem_pop_heap (oldheap);
 }
 
-/* Our own announcement of a prefix was added or removed: learned paths for it
- * are hidden from, or shown to, the peers again. */
+/* Our own announcement of a prefix, or an aggregate, was added or removed:
+ * the aggregate and the learned paths for it are hidden from, or shown to, the
+ * peers again. */
 void
 bgp_rib_readvertise (ip4_address_t *prefix, u8 prefix_len)
 {
   bgp_rib_prefix_t *rp = bgp_rib_prefix_find (prefix, prefix_len);
 
+  bgp_agg_readvertise (prefix, prefix_len);
   if (rp)
     {
       bgp_rib_advertise_prefix (rp);
@@ -1114,10 +1125,11 @@ bgp_ipv4_advertised (bgp_session_t *s, bgp_adv_route_t **routes)
   vec_foreach (a, bm->aggregates)
     {
       uword k = ((uword) a->prefix.as_u32 << 8) | a->len;
-      if (!a->n_contrib || !s->local_ip4.as_u32 || hash_get (ours, k) ||
-	  !bgp_policy_out (s, &a->prefix, a->len, 0, 0, &pr))
+      if (!a->n_contrib || !s->local_ip4.as_u32 || hash_get (ours, k))
 	continue;
       hash_set (ours, k, 1);
+      if (!bgp_policy_out (s, &a->prefix, a->len, 0, 0, &pr))
+	continue;
       _add (a->prefix, a->len, bgp_ipv4_next_hop_out (s, 0, &none, &pr),
 	    pr.lp_set ? pr.local_pref : s->local_pref, 0, 0);
       bgp_policy_route_free (&pr);

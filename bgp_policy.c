@@ -649,7 +649,7 @@ bgp_policy_apply (bgp_peer_config_t *peer, u8 is_ip6, u8 in, u8 out)
   if (s->mp_reach_ipv4_unicast)
     vec_foreach (a, bm->aggregates)
       {
-	if (!a->n_contrib)
+	if (!a->n_contrib || bgp_ipv4_is_own (&a->prefix, a->len, s))
 	  continue;
 	if (bgp_policy_out (s, &a->prefix, a->len, 0, 0, 0))
 	  bgp_send_aggregate_announce (s, a);

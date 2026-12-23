@@ -3326,6 +3326,7 @@ bgp_send_aggregate_announce (bgp_session_t *session, bgp_aggregate_t *a)
   bgp_policy_route_t pr;
 
   if (!session->mp_reach_ipv4_unicast || !session->local_ip4.as_u32 ||
+      bgp_ipv4_is_own (&a->prefix, a->len, session) ||
       !bgp_policy_out (session, &a->prefix, a->len, 0, 0, &pr))
     return;
   buffer = bgp_update_buffer (pr.pass_attrs);

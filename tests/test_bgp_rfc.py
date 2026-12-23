@@ -2509,6 +2509,49 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
             self.vapi.cli(f"bgp peer connect {a.ip}")
             a.up(after=n)
 
+    def test_65_aggregate_and_learned_route(self):
+        """A learned route for the prefix of an aggregate: hidden while the
+        aggregate is active, sent again when it no longer is or is deleted;
+        our own announcement goes before both."""
+        cli, c = self.vapi.cli, self.s["c"]
+        agg, sub = "100.107.0.0/16", "100.107.1.0/24"
+        self.addCleanup(self._cli_quiet, f"bgp ipv4-unicast aggregate {agg} del")
+
+        def told(path, what):
+            self.wait_for(lambda: self.heard("c", agg) == path, 20,
+                          lambda: f"{what}: c has {self.heard('c', agg)}")
+        ours, learned, again = [65000], [65000, 65002], [65000, 65002, 65044]
+        self.announce(agg, names="b", as_path=[65002])
+        told(learned, "learned")
+        cli(f"bgp ipv4-unicast aggregate {agg}")
+        self.announce(sub, names="b", as_path=[65002])
+        told(ours, "active")
+        # the learned route changes: the aggregate stays
+        self.announce(agg, names="b", as_path=[65002, 65044])
+        self.wait_for(lambda: "65044" in cli("show bgp rib"), 20, "changed")
+        time.sleep(1)
+        told(ours, "learned route changed")
+        self.s["b"].cmd("ipv4", op="del", prefix=sub)
+        told(again, "no more specific prefix")
+        self.announce(sub, names="b", as_path=[65002])
+        told(ours, "active again")
+        cli(f"bgp ipv4-unicast aggregate {agg} del")
+        told(again, "aggregate deleted")
+
+        cli(f"bgp ipv4-unicast aggregate {agg}")
+        self.wait_for(lambda: (c.route(agg) or {}).get("aggregator"), 20, "agg")
+        cli(f"bgp announce {agg}")
+        self.addCleanup(self._cli_quiet, f"bgp announce {agg} del")
+        self.wait_for(lambda: self.heard("c", agg) == ours and
+                      not c.route(agg).get("aggregator"), 20, "our own")
+        self.s["b"].cmd("ipv4", op="del", prefix=sub)
+        time.sleep(1)
+        told(ours, "aggregate gone, our own stays")
+        self.announce(sub, names="b", as_path=[65002])
+        cli(f"bgp announce {agg} del")
+        self.wait_for(lambda: (c.route(agg) or {}).get("aggregator"), 20,
+                      "the aggregate again")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

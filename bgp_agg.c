@@ -6,7 +6,9 @@
  * aggregate (ORIGIN IGP, our AS, ATOMIC_AGGREGATE, AGGREGATOR: our AS and
  * BGP identifier; next hop: ours). With summary-only the more specific
  * prefixes are withdrawn from the peers (they stay in the RIB and the FIB).
- * The aggregate is not installed in the FIB.
+ * The aggregate is not installed in the FIB. For its own prefix the peers get
+ * our announcement of it if there is one, else the aggregate while it is
+ * active, else the learned route.
  *
  * Contributors are counted as the best paths change (bgp_rib_prefix_update
  * calls bgp_agg_contrib). BGP thread (main thread) only.
@@ -24,20 +26,48 @@ bgp_agg_covers (bgp_aggregate_t *a, ip4_address_t *p, u8 len)
   return (p->as_u32 & mask) == a->prefix.as_u32;
 }
 
+/* Does the session's peer get an aggregate for exactly this prefix, or would
+ * it, were it not for its policy? */
+int
+bgp_agg_is_active (ip4_address_t *p, u8 len, bgp_session_t *s)
+{
+  bgp_aggregate_t *a;
+
+  if (!s->local_ip4.as_u32) /* not sent: no IPv4 next hop */
+    return 0;
+  vec_foreach (a, bgp_get_main ()->aggregates)
+    if (a->n_contrib && a->len == len && a->prefix.as_u32 == p->as_u32)
+      return 1;
+  return 0;
+}
+
+/* The active aggregate for exactly this prefix, if any, to every peer */
+void
+bgp_agg_readvertise (ip4_address_t *p, u8 len)
+{
+  bgp_aggregate_t *a;
+  bgp_session_t *s;
+
+  vec_foreach (a, bgp_get_main ()->aggregates)
+    if (a->n_contrib && a->len == len && a->prefix.as_u32 == p->as_u32)
+      bgp_foreach_session (s)
+	if (s->state == BGP_STATE_ESTABLISHED)
+	  bgp_send_aggregate_announce (s, a);
+}
+
+/* a became active (announce), or no longer is (or was removed): the peers get
+ * it, or what we have for its prefix without it */
 static void
 bgp_agg_tell (bgp_aggregate_t *a, u8 announce)
 {
   bgp_session_t *s;
 
-  bgp_foreach_session (s)
-    {
-      if (s->state != BGP_STATE_ESTABLISHED || !s->mp_reach_ipv4_unicast)
-	continue;
-      if (announce)
-	bgp_send_aggregate_announce (s, a);
-      else
+  if (!announce)
+    bgp_foreach_session (s)
+      if (s->state == BGP_STATE_ESTABLISHED && s->mp_reach_ipv4_unicast &&
+	  !bgp_ipv4_is_own (&a->prefix, a->len, s))
 	bgp_send_update_withdraw (s, &a->prefix, a->len);
-    }
+  bgp_rib_readvertise (&a->prefix, a->len);
 }
 
 /* A prefix gained (+1) or lost (-1) its best path for the peers */
@@ -104,7 +134,7 @@ bgp_agg_advertise_all (bgp_session_t *s)
 
 /* summary-only changed for a: the more specific prefixes again */
 static void
-bgp_agg_readvertise (bgp_aggregate_t *a)
+bgp_agg_readvertise_covered (bgp_aggregate_t *a)
 {
   bgp_rib_prefix_t *rp;
 
@@ -141,12 +171,12 @@ bgp_ctl_aggregate (u8 is_add, ip4_address_t *prefix, u32 len, u8 so)
 	  if (n.n_contrib)
 	    bgp_agg_tell (&n, 0);
 	  if (n.summary_only)
-	    bgp_agg_readvertise (&n);
+	    bgp_agg_readvertise_covered (&n);
 	}
       else if (a->summary_only != so)
 	{
 	  a->summary_only = so;
-	  bgp_agg_readvertise (a);
+	  bgp_agg_readvertise_covered (a);
 	}
       break;
     }
@@ -161,7 +191,7 @@ bgp_ctl_aggregate (u8 is_add, ip4_address_t *prefix, u32 len, u8 so)
       if (a->n_contrib)
 	bgp_agg_tell (a, 1);
       if (so)
-	bgp_agg_readvertise (a);
+	bgp_agg_readvertise_covered (a);
     }
   bgp_main_thread_unlock ();
   if (!found && !is_add)
