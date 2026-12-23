@@ -424,8 +424,7 @@ bgp_evpn_path_forwarding (bgp_evpn_path_t *x)
 				   &x->to.installed);
   if (x->e && x->route_type == BGP_EVPN_IP_PREFIX)
     x->to.installed = bgp_evpn_l2_prefix_installed (
-      x->vni, x->ip, x->ip_len, x->prefix_len, &x->vtep,
-      x->mpls ? x->label : 0);
+      x->vni, x->ip, x->ip_len, x->prefix_len, x->e);
 }
 
 /* A received path, with its state: imported, best, forwarding */

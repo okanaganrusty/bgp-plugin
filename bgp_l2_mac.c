@@ -1043,7 +1043,34 @@ bgp_evpn_recompute_mac (u32 vni, const u8 *mac)
  * BVI without a host route. The prefix then gets one FIB path per VTEP via
  * the BVI in the BVI's VRF (ECMP across VTEPs).
  *
- * With MPLS: one labelled path per PE, recursive in the main table. */
+ * With MPLS: one labelled path per PE, recursive in the main table.
+ *
+ * With a gateway IP and no router MAC (RFC 9136 4.1): one path to the gateway,
+ * recursive in the VRF: through the subnet of a BVI, where the gateway's Type 2
+ * route says which tunnel, or its host route. */
+
+/* The next hop of a route's prefix */
+static bgp_evpn_nh_t
+bgp_evpn_nh_of (bgp_evpn_rib_entry_t *e)
+{
+  bgp_evpn_nh_t nh = {};
+  ip46_address_t *gw = bgp_evpn_rib_gateway (e);
+  if (gw)
+    nh.gw = *gw; /* the same path, whoever announces it */
+  else
+    {
+      nh.addr = e->vtep;
+      nh.label = bgp_evpn_rib_label (e);
+    }
+  return nh;
+}
+
+static int
+bgp_evpn_nh_equal (bgp_evpn_nh_t *a, bgp_evpn_nh_t *b)
+{
+  return a->addr.as_u32 == b->addr.as_u32 && a->label == b->label &&
+	 ip46_address_is_equal (&a->gw, &b->gw);
+}
 
 static bgp_evpn_remote_prefix_t *
 bgp_evpn_prefix_find (u32 vni, const u8 *prefix, u8 ip_len, u8 len)
@@ -1123,6 +1150,13 @@ bgp_evpn_prefix_fib (bgp_evpn_remote_prefix_t *p, bgp_evpn_nh_t *nh,
     .frp_weight = 1,
   };
 
+  if (!ip46_address_is_zero (&nh->gw))
+    {
+      path.frp_proto = p->is_ip6 ? DPO_PROTO_IP6 : DPO_PROTO_IP4;
+      path.frp_addr = nh->gw;
+      path.frp_sw_if_index = ~0;
+      path.frp_fib_index = p->fib_index;
+    }
   if (p->mpls)
     path.frp_label_stack = bgp_evpn_mpls_label_stack (nh->label);
   vec_add1 (paths, path);
@@ -1161,8 +1195,9 @@ bgp_evpn_prefix_remove (bgp_evpn_remote_prefix_t *p)
 /* When BGP put a Type 5 route's path in the FIB, 0: it is not there */
 f64
 bgp_evpn_l2_prefix_installed (u32 vni, const u8 *prefix, u8 ip_len, u8 len,
-			      ip4_address_t *vtep, u32 label)
+			      bgp_evpn_rib_entry_t *e)
 {
+  bgp_evpn_nh_t want = bgp_evpn_nh_of (e);
   bgp_evpn_remote_prefix_t *p =
     ip_len == 32 || ip_len == 128 ?
       bgp_evpn_prefix_find (vni, prefix, ip_len, len) :
@@ -1171,7 +1206,7 @@ bgp_evpn_l2_prefix_installed (u32 vni, const u8 *prefix, u8 ip_len, u8 len,
 
   if (p)
     vec_foreach (nh, p->nhs)
-      if (nh->addr.as_u32 == vtep->as_u32 && nh->label == label)
+      if (bgp_evpn_nh_equal (nh, &want))
 	return nh->installed;
   return 0;
 }
@@ -1195,8 +1230,10 @@ bgp_evpn_recompute_prefix (u32 vni, const u8 *prefix, u8 ip_len, u8 len)
       {
 	u8 keep = 0;
 	vec_foreach (e, paths)
-	  keep |= (*e)->vtep.as_u32 == p->nhs[i].addr.as_u32 &&
-		  bgp_evpn_rib_label (*e) == p->nhs[i].label;
+	  {
+	    bgp_evpn_nh_t nh = bgp_evpn_nh_of (*e);
+	    keep |= bgp_evpn_nh_equal (&nh, &p->nhs[i]);
+	  }
 	if (keep)
 	  continue;
 	bgp_evpn_prefix_fib (p, &p->nhs[i], 0);
@@ -1229,14 +1266,13 @@ bgp_evpn_recompute_prefix (u32 vni, const u8 *prefix, u8 ip_len, u8 len)
   /* Add new paths; follow router MAC changes on existing ones. */
   vec_foreach (e, paths)
     {
-      bgp_evpn_nh_t *nh, new = { .addr = (*e)->vtep,
-				 .label = bgp_evpn_rib_label (*e),
-				 .installed = vlib_time_now (vlib_get_main ()) };
+      bgp_evpn_nh_t *nh, new = bgp_evpn_nh_of (*e);
       u8 have = 0;
+      new.installed = vlib_time_now (vlib_get_main ());
       vec_foreach (nh, p->nhs)
-	have |= nh->addr.as_u32 == new.addr.as_u32 && nh->label == new.label;
+	have |= bgp_evpn_nh_equal (nh, &new);
 
-      if (p->mpls)
+      if (p->mpls || bgp_evpn_rib_gateway (*e))
 	{
 	  if (!have)
 	    {
@@ -1267,7 +1303,7 @@ bgp_evpn_recompute_prefix (u32 vni, const u8 *prefix, u8 ip_len, u8 len)
   if (p && !vec_len (p->nhs))
     bgp_evpn_prefix_remove (p);
   else if (p)
-    vlib_log_info (bm->log_class, "EVPN: prefix %U/%u L3VNI %u via %u VTEP(s)",
+    vlib_log_info (bm->log_class, "EVPN: prefix %U/%u L3VNI %u via %u next hop(s)",
 		   format_ip46_address, &p->prefix,
 		   is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, len, vni,
 		   vec_len (p->nhs));
@@ -1740,7 +1776,11 @@ format_bgp_evpn_l2_state (u8 *s, va_list *args)
 		  p->fib_index);
       vec_foreach (nh, p->nhs)
 	{
-	  b = format (b, " %U", format_ip4_address, &nh->addr);
+	  if (ip46_address_is_zero (&nh->gw))
+	    b = format (b, " %U", format_ip4_address, &nh->addr);
+	  else
+	    b = format (b, " gateway %U", format_ip46_address, &nh->gw,
+			p->is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4);
 	  if (nh->label)
 	    b = format (b, " mpls label %u", nh->label);
 	  since = since ? clib_min (since, nh->installed) : nh->installed;

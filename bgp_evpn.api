@@ -2360,7 +2360,7 @@ define bgp_evpn_mac_details
 
 typedef bgp_evpn_next_hop
 {
-  vl_api_ip4_address_t vtep;
+  vl_api_ip4_address_t vtep; /* 0.0.0.0: by the gateway IP of the Type 5 route */
   u32 label;  /* 0: VXLAN */
 };
 

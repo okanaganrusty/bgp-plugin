@@ -49,7 +49,8 @@ bgp_rib6_usable (bgp_rib6_path_t *p)
 	   bgp_get_main ()->rpki_reject_invalid);
 }
 
-/* < 0: a is better, on the steps before MED: local preference, our own, AS
+/* < 0: a is better, on the steps before MED: not long-lived stale (RFC 9494
+ * 4.2), local preference, our own, AS
  * path length, origin. */
 static int
 bgp_rib6_cmp_pre_med (bgp_rib6_path_t *a, bgp_rib6_path_t *b)

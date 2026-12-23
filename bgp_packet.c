@@ -1904,8 +1904,9 @@ bgp_send_evpn_update_announce (bgp_session_t *session, bgp_evpn_route_t *route)
     case BGP_EVPN_IP_PREFIX:
       offset = bgp_evpn_put_rts (buffer, offset, route->prefix.vni);
       /* Router MAC: the inner destination MAC remote PEs use (RFC 9135).
-       * With MPLS the packet has no inner Ethernet header. */
-      if (!mpls)
+       * With MPLS the packet has no inner Ethernet header. A gateway IP is
+       * the overlay index instead: not both (RFC 9136 3.2). */
+      if (!mpls && ip46_address_is_zero (&route->prefix.gw))
 	offset = bgp_evpn_put_ec6 (buffer, offset, BGP_EVPN_SUB_ROUTER_MAC,
 				   route->prefix.rmac);
       break;
@@ -2157,13 +2158,16 @@ bgp_evpn_parse_nlri_list (bgp_session_t *session, u8 *p, u32 len,
 	      /* Normalise host bits so the key matches its withdraw. */
 	      u32 mask = plen ? clib_host_to_net_u32 (~0u << (32 - plen)) : 0;
 	      *(u32 *) r.e.key.ip &= mask;
-	      clib_memcpy (&r.e.gw, b + 23 + ab, 4);
+	      if (!is_withdraw)
+		clib_memcpy (&r.e.gw.ip4, b + 23 + ab, 4);
 	    }
 	  else
 	    {
 	      ip6_address_t m; /* the same for IPv6 */
 	      ip6_address_mask_from_width (&m, plen);
 	      ip6_address_mask ((ip6_address_t *) r.e.key.ip, &m);
+	      if (!is_withdraw)
+		clib_memcpy (&r.e.gw.ip6, b + 23 + ab, 16);
 	    }
 	  if (rlen >= 23 + 2 * ab + 3)
 	    {

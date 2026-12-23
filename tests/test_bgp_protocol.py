@@ -524,6 +524,69 @@ class TestBGPProtocol(SpeakerTopology, VppTestCase):
         self.route("del", **rs[1])
         self.wait_for(lambda: "9.13.0.2" not in fib(), msg="prefix not removed")
 
+    def test_13e_type5_gateway(self):
+        """RFC 9136 4.1: a Type 5 route with a gateway IP and no router MAC or
+        label is routed to the gateway in the VRF, IPv4 and IPv6; one path for
+        two PEs with the same gateway. With a router MAC it is via the VTEP."""
+        vni, bd, table = 9170, 917, 17
+        cli = self.vapi.cli
+        self.vapi.bridge_domain_add_del_v2(bd_id=bd, is_add=1, flood=1, uu_flood=1,
+                                           forward=1, learn=1)
+        bvi = self.vapi.create_loopback().sw_if_index
+        name = [i.interface_name for i in self.vapi.sw_interface_dump()
+                if i.sw_if_index == bvi][0]
+        for c in (f"ip table add {table}", f"ip6 table add {table}",
+                  f"set interface ip table {name} {table}",
+                  f"set interface ip6 table {name} {table}",
+                  f"set interface l2 bridge {name} {bd} bvi",
+                  f"set interface ip address {name} 192.168.94.1/24",
+                  f"set interface ip address {name} 2001:db8:94::1/64",
+                  f"set interface state {name} up",
+                  f"set ip neighbor {name} 192.168.94.50 02:00:00:00:94:50",
+                  f"set ip neighbor {name} 2001:db8:94::50 02:00:00:00:94:60"):
+            cli(c)
+        # Before the L3VNI is configured: resolved when it is
+        fams = (("ip", "172.21.0.0/16", "192.168.94.50", "020000009450"),
+                ("ip6", "2001:db8:a14::/48", "2001:db8:94::50", "020000009460"))
+        rs = {f: [dict(type=5, vtep=v, vni=vni, prefix=p, gw=gw, raw_label=0,
+                       rd=f"{v}:{vni}") for v in ("9.14.0.1", "9.14.0.2")]
+              for f, p, gw, _ in fams}
+        for f in rs:
+            for r in rs[f]:
+                self.route("add", **r)
+                self.addCleanup(self.route, "del", **r)
+        self.vapi.bgp_evpn_l3vni_add_del(is_add=1, vni=vni, bd_id=bd,
+                                         bvi_sw_if_index=bvi)
+        self.addCleanup(self.vapi.bgp_evpn_l3vni_add_del, is_add=0, vni=vni,
+                        bd_id=bd, bvi_sw_if_index=bvi)
+        for f, pfx, gw, mac in fams:
+            def fib():
+                return cli(f"show {f} fib table {table} {pfx}")
+            self.wait_for(lambda: f"via {gw}" in fib(), msg=f"{pfx}: no path")
+            self.assertEqual(fib().count("path:["), 1, fib())
+            self.assertNotIn("9.14.0.", fib())
+            # The host behind the gateway address gets the packets
+            dst = pfx.split("/")[0]
+            out = cli(f"show {f} fib table {table} {gw}/{128 if f == 'ip6' else 32}")
+            self.assertIn(mac, out.replace(":", ""), dst)
+            self.assertIn(f"gateway {gw}", cli("show bgp l2vpn evpn rib"))
+            self.assertRegex(cli("show bgp l2vpn evpn dataplane"),
+                             rf"{pfx} fib \d+ via gateway {gw} installed")
+            self.route("del", **rs[f][0])
+            time.sleep(1)
+            self.assertIn(f"via {gw}", fib(), "the other PE still has it")
+            # The same route, now with a router MAC
+            self.route("add", **dict(rs[f][1], gw="::" if f == "ip6" else
+                                     "0.0.0.0", raw_label=vni,
+                                     rmac="02:00:00:aa:14:01"))
+            self.wait_for(lambda: "9.14.0.2" in fib() and f"via {gw}" not in fib(),
+                          msg=f"{pfx}: not via the VTEP")
+            self.route("add", **rs[f][1])
+            self.wait_for(lambda: "9.14.0.2" not in fib() and f"via {gw}" in fib(),
+                          msg=f"{pfx}: not back to the gateway")
+            self.route("del", **rs[f][1])
+            self.wait_for(lambda: f"via {gw}" not in fib(), msg="not removed")
+
     def test_13b_type5_ipv6(self):
         """RFC 9136: an IPv6 Type 5 prefix is programmed in the BVI's IPv6
         VRF, via the IPv4 VTEPs (ECMP), with the router MAC on the tunnel.

@@ -367,7 +367,7 @@ bgp_evpn_rib_same_route (bgp_evpn_rib_entry_t *a, bgp_evpn_rib_entry_t *b)
 	 a->df.pref == b->df.pref &&
 	 a->has_rmac == b->has_rmac && !memcmp (a->rmac, b->rmac, 6) &&
 	 a->has_label2 == b->has_label2 && a->label2 == b->label2 &&
-	 a->gw.as_u32 == b->gw.as_u32 && vec_is_equal (a->rts, b->rts);
+	 ip46_address_is_equal (&a->gw, &b->gw) && vec_is_equal (a->rts, b->rts);
 }
 
 /* Store or replace a received route. Returns 0 and takes ownership of
@@ -710,7 +710,15 @@ bgp_evpn_imet_vni (bgp_evpn_rib_entry_t *e)
  *   the route targets name the VNI: the first MPLS VNI that imports one of
  *   them. A route without Encapsulation community can be either (RFC 8365
  *   5.1.3: the default is MPLS, or what is configured): MPLS if an MPLS VNI
- *   here imports it. */
+ *   here imports it.
+ * A Type 5 route with a gateway IP needs no label (RFC 9136 3.2): with label
+ *   0, the VXLAN L3VNI that imports it. */
+static inline u8
+bgp_evpn_rib_vni_by_rt (bgp_evpn_rib_entry_t *e)
+{
+  return !e->label && bgp_evpn_rib_gateway (e) != 0;
+}
+
 void
 bgp_evpn_rib_resolve (bgp_evpn_rib_entry_t *e)
 {
@@ -751,6 +759,16 @@ bgp_evpn_rib_resolve (bgp_evpn_rib_entry_t *e)
 	  return;
 	}
     }
+  if (bgp_evpn_rib_vni_by_rt (e))
+    {
+      vec_foreach (map, bm->vni_bd_maps)
+	if (map->is_l3vni && !map->mpls &&
+	    bgp_evpn_rts_in_import_set (e->rts, map->vni, map))
+	  {
+	    e->vni = map->vni;
+	    return;
+	  }
+    }
   e->vni = e->key.route_type == BGP_EVPN_INCLUSIVE_MULTICAST ?
 	     bgp_evpn_imet_vni (e) :
 	     bgp_evpn_resolve_vni (e->label);
@@ -777,7 +795,7 @@ bgp_evpn_rib_resolve_all (void)
       bgp_evpn_rib_entry_t new = *e;
 
       if (!e->mpls && !(e->encaps & BGP_EVPN_ENCAP_MPLS) &&
-	  (e->encaps || !have_mpls))
+	  (e->encaps || !have_mpls) && !bgp_evpn_rib_vni_by_rt (e))
 	continue;
       bgp_evpn_rib_resolve (&new);
       if (new.vni == e->vni && new.mpls == e->mpls)
@@ -1103,7 +1121,8 @@ bgp_evpn_rib_es_members (const u8 *esi)
 }
 
 /* Imported Type 5 routes for (L3VNI, prefix) that can be programmed: they
- * need a VTEP and a router MAC (interface-less model), or a usable label.
+ * need a VTEP and a router MAC (interface-less model), a gateway IP, or a
+ * usable label.
  * For a host prefix, also the Type 2 host routes of the L3VNI. */
 void
 bgp_evpn_rib_prefix_paths (u32 vni, const u8 *prefix, u8 ip_len, u8 len,
@@ -1127,7 +1146,7 @@ bgp_evpn_rib_prefix_paths (u32 vni, const u8 *prefix, u8 ip_len, u8 len,
       e = pool_elt_at_index (rib->entries, i);
       if (e->vtep.as_u32 &&
 	  (e->mpls ? bgp_evpn_rib_label (e) >= BGP_EVPN_MPLS_LABEL_MIN :
-		     e->has_rmac) &&
+		     e->has_rmac || bgp_evpn_rib_gateway (e)) &&
 	  bgp_evpn_rib_entry_imported (e))
 	vec_add1 (*out, e);
     }
@@ -1270,12 +1289,19 @@ BGP_CLI (bgp_show_evpn_rib_command, "show bgp l2vpn evpn rib",
       else if (e->key.route_type == BGP_EVPN_IP_PREFIX)
 	vlib_cli_output (
 	  vm,
-	  "  peer %-*U path-id %u type 5 rd %-21U prefix %U/%u vni %u vtep %U%v rmac %U%s%s age %U",
+	  "  peer %-*U path-id %u type 5 rd %-21U prefix %U/%u vni %u vtep %U%v %s %U%s%s age %U",
 	  w, format_bgp_addr, &e->key.peer, e->key.path_id, format_bgp_evpn_rd,
 	  e->key.rd,
 	  e->key.ip_len == 32 ? format_ip4_address : format_ip6_address,
 	  e->key.ip, e->key.prefix_len, e->vni, format_ip4_address, &e->vtep, lb,
-	  format_ethernet_address, e->rmac, imported ? " imported" : "",
+	  bgp_evpn_rib_gateway (e) ? "gateway" : "rmac",
+	  !bgp_evpn_rib_gateway (e) ? format_ethernet_address :
+	  e->key.ip_len == 32	    ? format_ip4_address :
+				      format_ip6_address,
+	  !bgp_evpn_rib_gateway (e) ? (void *) e->rmac :
+	  e->key.ip_len == 32	    ? (void *) &e->gw.ip4 :
+				      (void *) &e->gw.ip6,
+	  imported ? " imported" : "",
 	  e->stale ? " stale" : "", format_bgp_since, e->timestamp);
       else
 	vlib_cli_output (

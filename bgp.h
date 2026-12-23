@@ -1196,7 +1196,7 @@ typedef struct
   u8 rmac[6];            /* Types 2 and 5: router MAC extended community */
   u8 has_label2;         /* Type 2: a second label, the L3VNI (RFC 9135) */
   u32 label2;            /* Type 2 Label2 (raw 24 bits) */
-  ip4_address_t gw;      /* Type 5 gateway IP (overlay index; unused) */
+  ip46_address_t gw;     /* Type 5 gateway IP (bgp_evpn_rib_gateway) */
   u8 stale;              /* Awaiting an Enhanced Route Refresh */
   bgp_ext_community_t *rts; /* Route targets */
   u8 *nlri;              /* as received, without the path ID (for BMP) */
@@ -1267,6 +1267,7 @@ typedef struct
 {
   ip4_address_t addr;
   u32 label; /* 0: VXLAN */
+  ip46_address_t gw; /* Type 5 with a gateway IP: this, and no address */
   f64 installed; /* what uses it is in the FIB since then, 0: is not */
 } bgp_evpn_nh_t;
 
@@ -2148,7 +2149,7 @@ u32 bgp_evpn_l2_mac_interface (u32 vni, const u8 *mac, bgp_evpn_nh_t *to);
 u32 bgp_evpn_l2_flood_interface (u32 vni, ip4_address_t *vtep, u32 label,
 				 f64 *since);
 f64 bgp_evpn_l2_prefix_installed (u32 vni, const u8 *prefix, u8 ip_len,
-				  u8 len, ip4_address_t *vtep, u32 label);
+				  u8 len, bgp_evpn_rib_entry_t *e);
 
 /* EVPN route lookup (bgp_evpn_route.c). Zero fields match everything. */
 typedef struct
@@ -2256,6 +2257,20 @@ static_always_inline u32
 bgp_evpn_rib_label (bgp_evpn_rib_entry_t *e)
 {
   return e->mpls ? e->label >> 4 : 0;
+}
+
+/* The overlay index of a Type 5 route when it is a gateway IP (RFC 9136 3.2),
+ * else 0: no router MAC and no ESI with it. The prefix is then routed to the
+ * gateway in the VRF. A link-local address needs an interface: not usable. */
+static_always_inline ip46_address_t *
+bgp_evpn_rib_gateway (bgp_evpn_rib_entry_t *e)
+{
+  static const u8 no_esi[10];
+  if (e->key.route_type != BGP_EVPN_IP_PREFIX || e->mpls || e->has_rmac ||
+      ip46_address_is_zero (&e->gw) || memcmp (e->esi, no_esi, 10) ||
+      (e->key.ip_len == 128 && ip6_address_is_link_local_unicast (&e->gw.ip6)))
+    return 0;
+  return &e->gw;
 }
 
 /* bgp_evpn_mpls.c - EVPN over MPLS */

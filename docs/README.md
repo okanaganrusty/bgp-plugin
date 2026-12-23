@@ -3451,8 +3451,15 @@ vpp# bgp evpn announce prefix 192.168.60.0/24 l3vni 9000
 - **Send:** `bgp evpn announce|withdraw prefix` sends a Type 5 route with
   our BVI MAC as the router MAC and our VTEP as the next hop, for an IPv4 or
   IPv6 prefix.
-- **Not programmed:** routes without a router MAC (gateway-IP overlay
-  index). They are stored and visible in `show bgp l2vpn evpn rib`.
+  With a gateway IP (`gw`) the route has no router MAC.
+- **Gateway IP (RFC 9136 4.1):** a received route with a gateway IP and no
+  router MAC is a route to the gateway in the VRF. The VRF needs a way to it: a
+  BVI in the gateway's subnet, whose bridge domain has the gateway's MAC from a
+  Type 2 route, or a host route. When the gateway's MAC moves to another PE,
+  the prefix follows. Its label can be 0: the route target then gives the
+  L3VNI. VXLAN only.
+- **Not programmed:** routes with neither a router MAC nor a gateway IP. They
+  are stored and visible in `show bgp l2vpn evpn rib`.
 
 #### Not supported yet
 
@@ -3463,8 +3470,8 @@ vpp# bgp evpn announce prefix 192.168.60.0/24 l3vni 9000
   own preference (RFC 9785 4.3).
 - **ESI on the ES-Import RT:** ESI types are not validated. The RT always
   uses ESI bytes 1-6.
-- **Type 5 overlay indexes:** gateway-IP and ESI overlay indexes are not
-  used.
+- **Type 5 overlay indexes:** an ESI as overlay index is not used, nor a
+  gateway IP over MPLS.
 - **IPv6 VTEPs.**
 - **Encap FIB:** only the default encap FIB is used for tunnels.
 

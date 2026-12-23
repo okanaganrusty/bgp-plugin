@@ -1006,6 +1006,7 @@ class Speaker:
         rts = self.default_rts(c, vni)
         mpls = c.get("label")
         field = vni if mpls is None else mpls << 4 | 1
+        field = c.get("raw_label", field)
         if t == 1:
             nlri = rd + esi + etag + label3(field)
             esi_label = c.get("esi_label_flags")

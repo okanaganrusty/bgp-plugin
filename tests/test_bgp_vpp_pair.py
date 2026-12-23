@@ -370,6 +370,47 @@ class PairTests(VppPair):
             self.wait_for(lambda: n.vtep not in fib(peer, n),
                           msg=f"{peer}: IPv6 Type 5 prefix not withdrawn")
 
+    def test_23_type5_gateway(self):
+        """A prefix behind a host (RFC 9136 4.1): announced with the host as its
+        gateway, without a router MAC. The other VPP routes it to the host, over
+        the host's own VNI; when the host moves, so does the traffic."""
+        a, b = self.nodes
+        host, gw, pfx = "02:00:02:23:00:01", "192.168.95.50", "10.123.0.0/24"
+        b.cli("create loopback interface instance 5")
+        self.addCleanup(b.cli_quiet, "delete loopback interface intfc loop5")
+        for c in (f"set interface ip table loop5 {VRF}",
+                  f"set interface l2 bridge loop5 {b.bds[VNI_1]} bvi",
+                  "set interface ip address loop5 192.168.95.1/24",
+                  "set interface state loop5 up",
+                  f"set ip neighbor loop5 {gw} {host}"):
+            b.cli(c)
+        self.learn(a, a.pg0, host)
+        cmd = f"prefix {pfx} l3vni {L3VNI}"
+        self.addCleanup(a.cli_quiet, f"bgp evpn withdraw {cmd}")
+        a.cli(f"bgp evpn announce {cmd} gw {gw}")
+
+        def fib():
+            return b.cli(f"show ip fib table {VRF} {pfx}")
+        self.wait_for(lambda: f"via {gw}" in fib(), msg="no path to the gateway")
+        self.assertIn(f"gateway {gw}", b.cli("show bgp l2vpn evpn rib"))
+
+        def routed(out):
+            pkt = (Ether(src=b.pg2.remote_mac, dst=b.pg2.local_mac) /
+                   IP(src=f"{b.tenant_net}.10", dst="10.123.0.7", ttl=64) /
+                   UDP(sport=1, dport=2) / Raw(b"\xdd" * 32))
+            rx, = self.send(b, b.pg2, [pkt] * 3, [(out, 3)])
+            for p in rx:
+                self.assertEqual((p[Ether].dst, p[IP].dst, p[IP].ttl),
+                                 (host, "10.123.0.7", 63))
+        routed(a.pg0)
+        # The host is now behind b itself
+        self.send(b, b.pg0, [frame(host, BCAST)], [(a.pg0, 1)])
+        self.wait_for(lambda: b.l2fib(b.bds[VNI_1], host).sw_if_index ==
+                      b.pg0.sw_if_index, msg="host did not move")
+        routed(b.pg0)
+        a.cli(f"bgp evpn withdraw {cmd}")
+        self.wait_for(lambda: f"via {gw}" not in fib(), msg="not withdrawn")
+
     # ---- EVPN over MPLS ------------------------------------------------------------
     def set_encap(self, encap):
         for k, n in enumerate(self.nodes):
