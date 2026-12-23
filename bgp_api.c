@@ -1885,7 +1885,7 @@ BGP_API_DUMP (bgp_peer_group_dump)
       rmp->n_members = bgp_peer_group_members (g, 0);
       rmp->n_dynamic = bgp_peer_group_members (g, 1);
       vec_foreach (l, g->settings)
-	all = format (all, "%s%v", all ? "\n" : "", *l);
+	all = format (all, "%s%U", all ? "\n" : "", format_bgp_cfg_line, *l);
       BGP_API_STR_OUT (rmp->settings, all);
       vec_free (all);
       BGP_SEND_END (reg, rmp, bgp_peer_group_details);

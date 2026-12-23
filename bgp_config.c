@@ -123,11 +123,13 @@ format_bgp_cfg_u32 (u8 *s, va_list *va)
   return v ? format (s, "%u", v) : s;
 }
 
-/* A startup line as shown and logged: without secrets */
+/* A startup line, or a peer group's setting, as shown and logged: without
+ * secrets */
 u8 *
 format_bgp_cfg_line (u8 *s, va_list *args)
 {
-  static const char pw[] = "bgp peer password ", sec[] = " secret ";
+  static const char pw[] = "bgp peer password ", sec[] = " secret ",
+		    set[] = "password ";
   u8 *l = va_arg (*args, u8 *);
   u32 n = vec_len (l), i = 0, words = 0;
 
@@ -137,6 +139,8 @@ format_bgp_cfg_line (u8 *s, va_list *args)
 	; /* the address */
       return format (s, "%.*s <hidden>", i, l);
     }
+  if (n > sizeof (set) - 1 && !memcmp (l, set, sizeof (set) - 1))
+    return format (s, "%s<hidden>", set);
   for (i = 0; i + sizeof (sec) - 1 < n; i++)
     if (!memcmp (l + i, sec, sizeof (sec) - 1))
       {

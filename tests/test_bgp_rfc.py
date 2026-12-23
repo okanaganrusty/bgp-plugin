@@ -2828,6 +2828,26 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         time.sleep(1)
         self.assertFalse(f.cmd("stats")["established"])
 
+    def test_73_group_secrets(self):
+        """The secrets among a peer group's settings are not shown or logged."""
+        cli = self.vapi.cli
+        cli("bgp peer-group SEC remote-as 65020")
+        self.addCleanup(cli, "bgp peer-group SEC del")
+        out = ""
+        for c in ("config password Hush1",
+                  "config tcp-ao send-id 1 recv-id 2 secret Hush2 exclude-options",
+                  "unconfig password Hush3", "member 10.39.39.99"):
+            self.addCleanup(self._cli_quiet, "bgp peer-group SEC un" + c)
+            try:
+                cli(f"bgp peer-group SEC {c}")
+            except CliFailedCommandError as e:
+                out += str(e)
+        self.addCleanup(self._cli_quiet, "bgp peer-group SEC member 10.39.39.99 del")
+        out += (cli("show bgp peer-groups") + cli("show logging") +
+                str(self.vapi.bgp_peer_group_dump()))
+        self.assertIn("<hidden>", out)
+        self.assertNotIn("Hush", out)
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

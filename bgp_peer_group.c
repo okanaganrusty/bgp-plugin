@@ -63,7 +63,10 @@ bgp_peer_group_run (u8 *line)
   rv = vlib_cli_input (vlib_get_main (), &in, bgp_cli_capture, (uword) &out);
   unformat_free (&in);
   if (rv)
-    err = clib_error_return (0, "'%s': %v", line, out);
+    {
+      vec_dec_len (line, 1);
+      err = clib_error_return (0, "'%U': %v", format_bgp_cfg_line, line, out);
+    }
   vec_free (out);
   vec_free (line);
   return err;
@@ -226,8 +229,8 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
   if (!is_add)
     {
       if (i == vec_len (g->settings))
-	return clib_error_return (0, "peer group %v has no setting '%v'",
-				  name, setting);
+	return clib_error_return (0, "peer group %v has no setting '%U'",
+				  name, format_bgp_cfg_line, setting);
       vec_free (g->settings[i]);
       vec_delete (g->settings, 1, i);
       return 0;
@@ -590,7 +593,7 @@ BGP_CLI (show_bgp_peer_groups_command, "show bgp peer-groups",
 		       bgp_peer_group_members (g, 1));
       vlib_cli_output (vm, "  Options: %v", g->options);
       vec_foreach (l, g->settings)
-	vlib_cli_output (vm, "  Setting: %v", *l);
+	vlib_cli_output (vm, "  Setting: %U", format_bgp_cfg_line, *l);
       vec_foreach (p, bm->peers)
 	if (p->group == gi)
 	  vlib_cli_output (vm, "  Member: %U%s", format_bgp_addr,
