@@ -2778,28 +2778,6 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         time.sleep(1)
         self.assertEqual((have(), none(1)), ([2], True))
 
-    def dynamic(self, ip, asn, *settings, **cfg):
-        """A speaker that is a dynamic neighbor of group DYN when it connects"""
-        cli = self.vapi.cli
-        subprocess.run(["ip", "netns", "exec", self.NS, "ip", "addr", "add",
-                        f"{ip}/24", "dev", "vpptap"], check=True)
-        f = Speaker(self.NS, ip, asn, "1.1.9." + ip.split(".")[-1], 65000,
-                    os.path.join(self.tempdir, f"speaker-{ip}.log"))
-        def clean():
-            f.stop()
-            self.wait_for(lambda: ip not in cli("show bgp peers"), 20,
-                          "dynamic neighbor not removed")
-            cli("bgp listen range 10.39.39.0/24 del")
-            cli("bgp peer-group DYN del")
-        if cfg:
-            f.cmd("config", **cfg)
-        cli(f"bgp peer-group DYN remote-as {asn}")
-        for s in settings:
-            cli(f"bgp peer-group DYN config {s}")
-        cli("bgp listen range 10.39.39.0/24 peer-group DYN")
-        self.addCleanup(clean)
-        return f
-
     def test_72_dynamic_neighbor_settings(self):
         """The group's settings are in the first OPEN to a dynamic neighbor:
         its IPv6 family, ADD-PATH and local-as; each time it connects."""

@@ -1745,6 +1745,7 @@ void bgp_source_tick (void);
 bgp_session_t *bgp_session_find_by_peer (ip46_address_t *peer_addr);
 bgp_session_t *bgp_session_by_handle (session_handle_t handle);
 clib_error_t *bgp_listen_update (void);
+void bgp_listen_refresh (void);
 bgp_peer_config_t *bgp_peer_lookup (ip46_address_t *addr);
 void bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state);
 void bgp_process_rx_data (bgp_session_t *session, u8 *data, u32 len);
@@ -1844,6 +1845,7 @@ typedef struct
   u8 max_routes_warning_only;
   u8 soft_reconfig;
   u8 enable;                  /* start the session now */
+  u8 dynamic;                 /* a dynamic neighbor */
   u32 local_pref;             /* default BGP_DEFAULT_LOCAL_PREF */
   u8 next_hop_self;
   u8 enforce_first_as;        /* default 1 */
@@ -1905,6 +1907,7 @@ void bgp_accept_drop (void *arg);
 void bgp_peer_group_tick (void);
 void bgp_peer_group_pending (void);
 bgp_listen_range_t *bgp_listen_range_find (ip46_address_t *addr);
+u8 bgp_listen_range_has (bgp_listen_range_t *r, ip46_address_t *a);
 clib_error_t *bgp_ctl_peer_default_originate (ip46_address_t *addr, u8 is_ip6,
 					      u8 on);
 u8 bgp_default_originated (bgp_session_t *s, u8 is_ip6);
@@ -2023,6 +2026,8 @@ void bgp_gtsm_show (vlib_main_t *vm, bgp_peer_config_t *peer);
 
 /* bgp_auth.c */
 int bgp_auth_supported (void);
+int bgp_auth_is_key_setting (u8 *setting);
+int bgp_auth_range_has_keys (ip46_address_t *addr);
 int bgp_auth_endpoint (session_endpoint_cfg_t *sep, bgp_peer_config_t *peer,
 		       u32 **indices);
 void bgp_auth_done (session_endpoint_cfg_t *sep, u32 **indices);

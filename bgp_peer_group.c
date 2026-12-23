@@ -132,15 +132,14 @@ bgp_peer_group_join (bgp_peer_group_t *g, ip46_address_t *addr, u8 dynamic)
 				     dynamic ? " mode passive" : ""));
   err = bgp_peer_add_unformat (&in, &a);
   unformat_free (&in);
+  a.dynamic = dynamic;
   if (err || (err = bgp_ctl_peer_add (&a)))
     return err;
   bgp_peer_lookup (addr)->group = gi;
   if (dynamic)
     {
       /* passive: the session is the connection being accepted */
-      bgp_peer_config_t *p = bgp_peer_lookup (addr);
-      p->dynamic = 1;
-      p->enabled = 1;
+      bgp_peer_lookup (addr)->enabled = 1;
       return 0;
     }
   if ((err = bgp_peer_group_apply (g, addr)))
@@ -208,6 +207,22 @@ bgp_ctl_peer_group_add_del (u8 *name, u8 *options, u8 is_add)
   return 0;
 }
 
+/* The listener has the keys of the groups that listen ranges use */
+static void
+bgp_peer_group_keys_changed (u32 gi, u8 *setting)
+{
+  bgp_listen_range_t *r;
+
+  if (!bgp_auth_is_key_setting (setting))
+    return;
+  vec_foreach (r, bgp_get_main ()->listen_ranges)
+    if (r->group == gi)
+      {
+	bgp_listen_refresh ();
+	return;
+      }
+}
+
 /* A setting for the group and all its members ("route-reflector-client on");
  * is_add 0 takes it out of the group, the members keep it */
 clib_error_t *
@@ -233,6 +248,7 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
 				  name, format_bgp_cfg_line, setting);
       vec_free (g->settings[i]);
       vec_delete (g->settings, 1, i);
+      bgp_peer_group_keys_changed (gi, setting);
       return 0;
     }
   if (i < vec_len (g->settings))
@@ -249,6 +265,7 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
     return err;
   g = vec_elt_at_index (bm->peer_groups, gi - 1);
   vec_add1 (g->settings, vec_dup (setting));
+  bgp_peer_group_keys_changed (gi, setting);
   return 0;
 }
 
@@ -274,7 +291,7 @@ bgp_ctl_peer_group_member (u8 *name, ip46_address_t *addr, u8 is_add)
 
 /* ---- dynamic neighbors -------------------------------------------------- */
 
-static u8
+u8
 bgp_listen_range_has (bgp_listen_range_t *r, ip46_address_t *a)
 {
   ip46_address_t m = *a;
@@ -295,6 +312,7 @@ bgp_ctl_listen_range (ip46_address_t *prefix, u8 len, u8 is_ip6, u8 *group,
   bgp_main_t *bm = bgp_get_main ();
   bgp_listen_range_t *r, n = { .prefix = *prefix, .len = len,
 			       .is_ip6 = is_ip6, .limit = limit };
+  u8 keys = bgp_auth_range_has_keys (0);
 
   if (len > (is_ip6 ? 128 : 32))
     return clib_error_return (0, "prefix length must be 0-%u",
@@ -316,6 +334,8 @@ bgp_ctl_listen_range (ip46_address_t *prefix, u8 len, u8 is_ip6, u8 *group,
       /* Its dynamic neighbors stay until their sessions end */
       bgp_main_thread_lock ();
       vec_delete (bm->listen_ranges, 1, r - bm->listen_ranges);
+      if (keys)
+	bgp_listen_refresh ();
       bgp_main_thread_unlock ();
       return 0;
     }
@@ -331,6 +351,8 @@ bgp_ctl_listen_range (ip46_address_t *prefix, u8 len, u8 is_ip6, u8 *group,
     }
   else
     vec_add1 (bm->listen_ranges, n);
+  if (keys || bgp_auth_range_has_keys (0))
+    bgp_listen_refresh ();
   bgp_main_thread_unlock ();
   return 0;
 }

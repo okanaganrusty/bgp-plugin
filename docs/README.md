@@ -1740,7 +1740,10 @@ session with TCP-MD5 (RFC 2385), `bgp peer tcp-ao <ip> send-id <n> recv-id <n>
 keys without a reset. Both need a VPP with TCP authentication (after 26.10:
 commit 865f16555 of December 2026); on others the commands are refused, and
 `bgp_get_features` says so (`tcp_auth`). MD5 also needs VPP's OpenSSL crypto
-engine. A secret is never shown or logged by the plugin, but VPP's API trace,
+engine. In the settings of a peer group with a listen range they protect the
+connections of its dynamic neighbors too. A peer you add yourself and a more
+specific listen range do not get the keys of a range they are in. A secret is
+never shown or logged by the plugin, but VPP's API trace,
 when it is on, records `bgp_peer_tcp_key_add_del` as sent.
 
 **Extended Messages (RFC 8654).** Always offered. When both ends have it,
@@ -1756,7 +1759,8 @@ Cease NOTIFICATION. A received one is logged and shown by `show bgp peer`.
 **GTSM (RFC 5082).** `bgp peer ttl-security <ip> hops <n>` drops TCP
 port-179 packets from the peer that arrive with a TTL below 256 − n (node
 `bgp-gtsm` on the ip4-local arc of every interface, so it does not depend on
-the route to the peer; IPv6: `bgp-gtsm6`, ip6-local; counter in `show errors`). VPP's TCP sends with TTL 255.
+the route to the peer; IPv6: `bgp-gtsm6`, ip6-local; counter in `show
+errors`). VPP's TCP sends with TTL 255.
 
 **Confederations (RFC 5065).** `bgp confederation identifier <asn>` and
 `bgp confederation peers <asn>...`; `bgp local-as` is the member AS. A peer

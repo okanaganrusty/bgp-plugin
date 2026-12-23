@@ -234,6 +234,22 @@ bgp_listen_update (void)
   return 0;
 }
 
+/* The same, where there is nobody to return the error to */
+void
+bgp_listen_refresh (void)
+{
+  clib_error_t *err;
+
+  if (!bgp_is_enabled ())
+    return;
+  bgp_main_thread_lock ();
+  err = bgp_listen_update ();
+  bgp_main_thread_unlock ();
+  if (err)
+    vlib_log_err (bgp_get_main ()->log_class, "%U", format_clib_error, err);
+  clib_error_free (err);
+}
+
 clib_error_t *
 bgp_enable (vlib_main_t *vm)
 {
@@ -585,6 +601,10 @@ bgp_ctl_peer_add (bgp_ctl_peer_t *a)
   peer->afi_ipv4_unicast = a->afi_ipv4_unicast ? 1 : 0;
   peer->afi_l2vpn_evpn = a->afi_l2vpn_evpn ? 1 : 0;
   peer->afi_ipv6_unicast = !ip46_address_is_ip4 (&a->remote);
+  peer->dynamic = a->dynamic;
+  /* No longer an address that has the keys of a listen range */
+  if (!peer->dynamic && bgp_auth_range_has_keys (&a->remote))
+    bgp_listen_refresh ();
   bgp_main_thread_unlock ();
 
   return a->enable ? bgp_ctl_peer_enable (&a->remote, 1) : 0;
@@ -619,16 +639,12 @@ bgp_ctl_peer_delete (ip46_address_t *addr)
 		       format_bgp_addr, addr, format_clib_error, e);
       clib_error_free (e);
     }
-  u8 had_keys = vec_len (peer->tcp_keys) != 0;
+  u8 had_keys = !peer->dynamic && (vec_len (peer->tcp_keys) != 0 ||
+				   bgp_auth_range_has_keys (addr));
   bgp_auth_peer_free (peer);
   vec_delete (bm->peers, 1, peer - bm->peers);
-  if (had_keys && bgp_is_enabled ())
-    {
-      clib_error_t *err = bgp_listen_update ();
-      if (err)
-	vlib_log_err (bm->log_class, "%U", format_clib_error, err);
-      clib_error_free (err);
-    }
+  if (had_keys)
+    bgp_listen_refresh ();
   bgp_main_thread_unlock ();
   return 0;
 }

@@ -282,6 +282,66 @@ class TestBGPAuth(MultiSpeakerTopology, VppTestCase):
         self.assertTrue(self.is_up("b"))
         self.assertEqual(sp.sessions(), n, "the session was reset")
 
+    def group_keys(self, good, bad, *settings):
+        """Dynamic neighbors: refused without the group's key or with another
+        one; peers without a key in the listen range still connect."""
+        cli, dyn, c = self.cli, "10.39.39.17", self.s["c"]
+        self.addCleanup(self.no_keys, "c")
+        cli(f"bgp peer mode {c.ip} passive")
+        f = self.dynamic(dyn, 65020, *settings)
+        up = lambda: "BGP state = Established" in cli(f"show bgp peer {dyn}")
+        gone = lambda: dyn not in cli("show bgp peers")
+        for i in range(2):
+            for kw in ({}, bad):
+                r = f.cmd("connect", peer=self.VPP_IP, within=3, **kw)
+                self.assertFalse(r["connected"], kw)
+            self.assertTrue(gone())
+            self.assertTrue(f.cmd("connect", peer=self.VPP_IP, **good)["connected"])
+            self.wait_for(up, 20, "dynamic neighbor not up")
+            self.assertIn("TCP authentication", cli(f"show bgp peer {dyn}"))
+            # a peer of its own in the range: without a key, and not with it
+            cli(f"clear bgp session {c.ip}")
+            self.wait_for(lambda: not self.is_up("c"))
+            self.assertFalse(c.cmd("connect", peer=self.VPP_IP, within=3,
+                                   **good)["connected"], "took the group's key")
+            self.assertTrue(c.cmd("connect", peer=self.VPP_IP)["connected"])
+            self.wait_for(lambda: self.is_up("c"), msg="c not up")
+            self.assertTrue(up(), "the dynamic neighbor was reset")
+            f.cmd("close")
+            self.wait_for(gone, 20, "not removed")
+        return f
+
+    def test_06_md5_group(self):
+        """The password of a peer group protects its listen range, also after
+        a change of it."""
+        self.need(md5=True)
+        f = self.group_keys({"md5": "s3cret"}, {"md5": "wrong"}, "password s3cret")
+        self.cli("bgp peer-group DYN config password n3w")
+        for pw, ok in (("s3cret", False), ("n3w", True)):
+            r = f.cmd("connect", peer=self.VPP_IP, within=3, md5=pw)
+            self.assertEqual(r["connected"], ok, pw)
+        f.cmd("close")
+        # a more specific range of a group without a password
+        self.cli("bgp peer-group OPEN remote-as 65020")
+        self.addCleanup(self.cli, "bgp peer-group OPEN del")
+        self.cli("bgp listen range 10.39.39.16/30 peer-group OPEN")
+        try:
+            for kw, ok in (({"md5": "n3w"}, False), ({}, True)):
+                r = f.cmd("connect", peer=self.VPP_IP, within=3, **kw)
+                self.assertEqual(r["connected"], ok, kw)
+            f.cmd("close")
+            self.wait_for(lambda: f.ip not in self.cli("show bgp peers"), 20)
+        finally:
+            self.cli("bgp listen range 10.39.39.16/30 del")
+
+    def test_07_ao_group(self):
+        """The same with TCP-AO keys, two of them."""
+        self.need(ao=True)
+        key = dict(send_id=7, recv_id=5, alg="hmac(sha1)", secret="0123456789abcdef")
+        self.group_keys({"ao": [key]}, {"ao": [dict(key, secret="another")]},
+                        "tcp-ao send-id 9 recv-id 9 secret other",
+                        "tcp-ao send-id 5 recv-id 7 secret 0123456789abcdef")
+
 
 class AuthPairTests(VppPair):
 
@@ -347,6 +407,39 @@ class AuthPairTests(VppPair):
         self.assertEqual(self.flaps(), n, "the session was reset")
         self.both("bgp peer tcp-ao {ip} send-id 3 recv-id 4 del",
                   "bgp peer tcp-ao {ip} send-id 4 recv-id 3 del")
+        self.wait_up()
+
+    def test_03_group_password(self):
+        """A is a dynamic neighbor of B, whose peer group has a password."""
+        a, b = self.a, self.b
+        plen = 112 if self.IPV6 else 24
+        net = str(a.ip).rsplit(":" if self.IPV6 else ".", 1)[0]
+        pfx = f"{net}:0/{plen}" if self.IPV6 else f"{net}.0/{plen}"
+        b.cli(f"bgp peer delete {a.ip}")
+        b.cli(f"bgp peer-group G remote-as {self.AS_A}")
+        b.cli("bgp peer-group G config password gr0up")
+        b.cli(f"bgp listen range {pfx} peer-group G")
+        # one without a password in the range
+        near = f"{net}:9" if self.IPV6 else f"{net}.9"
+        b.cli(f"bgp peer add remote {near} remote-as {self.AS_A} mode passive")
+        try:
+            a.cli(f"bgp peer password {b.ip} wrong")
+            a.cli(f"bgp peer connect {b.ip}")
+            self.down_for(8)
+            a.cli(f"bgp peer password {b.ip} gr0up")
+            a.cli(f"bgp peer connect {b.ip}")
+            self.wait_for(self.up, 40, "session not up")
+        finally:
+            a.cli(f"bgp peer disable {b.ip}")
+            a.cli(f"bgp peer password {b.ip} none")
+            self.wait_for(lambda: f"{a.ip} " not in b.cli("show bgp peers"), 20)
+            b.cli(f"bgp listen range {pfx} del")
+            b.cli("bgp peer-group G del")
+            b.cli(f"bgp peer delete {near}")
+            b.cli(f"bgp peer add remote {a.ip} remote-as {self.AS_A} "
+                  f"mode passive hold-time {self.HOLD} connect-retry 3")
+            b.cli(f"bgp peer enable {a.ip}")
+            a.cli(f"bgp peer enable {b.ip}")
         self.wait_up()
 
 

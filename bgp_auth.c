@@ -16,6 +16,11 @@
  * when they change. TCP refuses a SYN from a peer with a key that is not
  * signed with it, and accepts unsigned ones from peers without keys.
  *
+ * A dynamic neighbor is not a peer yet when its SYN comes, so the listener
+ * also has the keys in the settings of each listen range's peer group, for the
+ * range less the static peers and more specific ranges in it: these have their
+ * own keys, or none (bgp_auth_range_keys).
+ *
  * A change of the MD5 key, or between MD5, TCP-AO and none, resets the
  * session. TCP-AO keys are added to and deleted from an established one
  * without a reset: see bgp_auth_live_change.
@@ -51,6 +56,67 @@ bgp_tcp_key_free (bgp_tcp_key_t *k)
   vec_free (k->secret);
 }
 
+static uword
+unformat_bgp_tcp_key_alg (unformat_input_t *input, va_list *args)
+{
+  u8 *alg = va_arg (*args, u8 *);
+
+  for (int i = 0; i < BGP_TCP_KEY_MD5; i++)
+    if (unformat (input, bgp_tcp_key_alg_names[i]))
+      {
+	*alg = i;
+	return 1;
+      }
+  return 0;
+}
+
+/* What follows "password" (key->alg is MD5) or "tcp-ao", without the address */
+static clib_error_t *
+bgp_tcp_key_parse (unformat_input_t *input, bgp_tcp_key_t *key, u8 *is_add)
+{
+  u32 send_id = ~0, recv_id = ~0;
+
+  *is_add = 1;
+  if (key->alg == BGP_TCP_KEY_MD5)
+    {
+      if (unformat (input, "none"))
+	*is_add = 0;
+      else if (!unformat (input, "%v", &key->secret))
+	return clib_error_return (0, "<secret> | none");
+      return 0;
+    }
+  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
+    {
+      if (unformat (input, "send-id %u", &send_id))
+	;
+      else if (unformat (input, "recv-id %u", &recv_id))
+	;
+      else if (unformat (input, "algorithm %U", unformat_bgp_tcp_key_alg, &key->alg))
+	;
+      else if (unformat (input, "exclude-options"))
+	key->exclude_options = 1;
+      else if (!key->secret && unformat (input, "secret %v", &key->secret))
+	;
+      else if (unformat (input, "del"))
+	*is_add = 0;
+      else
+	{
+	  bgp_tcp_key_free (key);
+	  return clib_error_return (0, "unknown input; expected: send-id <n> "
+				       "recv-id <n> [algorithm ...] "
+				       "[exclude-options] secret <text> | del");
+	}
+    }
+  if (send_id > 255 || recv_id > 255)
+    {
+      bgp_tcp_key_free (key);
+      return clib_error_return (0, "send-id and recv-id: 0 to 255");
+    }
+  key->send_id = send_id;
+  key->recv_id = recv_id;
+  return 0;
+}
+
 void
 bgp_auth_peer_free (bgp_peer_config_t *peer)
 {
@@ -64,12 +130,13 @@ bgp_auth_peer_free (bgp_peer_config_t *peer)
 #if BGP_HAVE_TCP_AUTH
 
 static void
-bgp_auth_to_vpp (bgp_peer_config_t *peer, bgp_tcp_key_t *k, transport_ao_key_t *v)
+bgp_auth_prefix_to_vpp (ip46_address_t *prefix, u8 len, u8 is_ip4, bgp_tcp_key_t *k,
+			transport_ao_key_t *v)
 {
   clib_memset (v, 0, sizeof (*v));
-  v->peer = peer->remote_addr;
-  v->is_ip4 = ip46_address_is_ip4 (&v->peer);
-  v->peer_len = v->is_ip4 ? 32 : 128;
+  v->peer = *prefix;
+  v->is_ip4 = is_ip4;
+  v->peer_len = len;
   v->send_id = k->send_id;
   v->recv_id = k->recv_id;
   v->alg = k->alg == BGP_TCP_KEY_MD5 ? TRANSPORT_AO_ALG_TCP_MD5 :
@@ -80,6 +147,140 @@ bgp_auth_to_vpp (bgp_peer_config_t *peer, bgp_tcp_key_t *k, transport_ao_key_t *
     v->flags |= TRANSPORT_AO_KEY_F_EXCLUDE_OPTIONS;
   v->key_len = vec_len (k->secret);
   clib_memcpy (v->key, k->secret, vec_len (k->secret));
+}
+
+static void
+bgp_auth_to_vpp (bgp_peer_config_t *peer, bgp_tcp_key_t *k, transport_ao_key_t *v)
+{
+  u8 is_ip4 = ip46_address_is_ip4 (&peer->remote_addr);
+
+  bgp_auth_prefix_to_vpp (&peer->remote_addr, is_ip4 ? 32 : 128, is_ip4, k, v);
+}
+
+int
+bgp_auth_is_key_setting (u8 *setting)
+{
+  return (vec_len (setting) > 9 && !memcmp (setting, "password ", 9)) ||
+	 (vec_len (setting) > 7 && !memcmp (setting, "tcp-ao ", 7));
+}
+
+/* The keys that the group's settings give to a new member: one after the
+ * other, as they are applied */
+static bgp_tcp_key_t *
+bgp_auth_group_keys (bgp_peer_group_t *g)
+{
+  bgp_tcp_key_t *keys = 0, *k;
+  u8 **l;
+
+  vec_foreach (l, g->settings)
+    {
+      bgp_tcp_key_t key = { 0 };
+      clib_error_t *err;
+      unformat_input_t in;
+      u8 is_add;
+
+      if (!bgp_auth_is_key_setting (*l))
+	continue;
+      unformat_init_vector (&in, vec_dup (*l));
+      if (unformat (&in, "password"))
+	key.alg = BGP_TCP_KEY_MD5;
+      else if (unformat (&in, "tcp-ao"))
+	key.alg = BGP_TCP_KEY_HMAC_SHA_1_96;
+      err = bgp_tcp_key_parse (&in, &key, &is_add);
+      unformat_free (&in);
+      if (err) /* no member is made with it either */
+	{
+	  clib_error_free (err);
+	  continue;
+	}
+      vec_foreach (k, keys)
+	if (key.alg == BGP_TCP_KEY_MD5 ||
+	    (k->send_id == key.send_id && k->recv_id == key.recv_id))
+	  {
+	    bgp_tcp_key_free (k);
+	    vec_delete (keys, 1, k - keys);
+	    break;
+	  }
+      if (is_add)
+	vec_add1 (keys, key);
+      else
+	bgp_tcp_key_free (&key);
+    }
+  return keys;
+}
+
+static void
+bgp_auth_keys_free (bgp_tcp_key_t *keys)
+{
+  bgp_tcp_key_t *k;
+
+  vec_foreach (k, keys)
+    bgp_tcp_key_free (k);
+  vec_free (keys);
+}
+
+/* The group's keys gk for part p of listen range r (at first all of it): for
+ * the whole of p, or for its halves if a static peer or a more specific range
+ * is in it. TCP would take the group's TCP-AO key from these too, and refuse
+ * them without a key. */
+static void
+bgp_auth_range_keys (bgp_listen_range_t *r, bgp_listen_range_t p, bgp_tcp_key_t *gk,
+		     transport_ao_key_t **keys)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  u8 max = p.is_ip6 ? 128 : 32, split = 0;
+  bgp_peer_config_t *peer;
+  transport_ao_key_t *v;
+  bgp_listen_range_t *o;
+  bgp_tcp_key_t *k;
+
+  vec_foreach (peer, bm->peers)
+    if (!peer->dynamic && bgp_listen_range_has (&p, &peer->remote_addr))
+      {
+	if (p.len == max)
+	  return;
+	split = 1;
+      }
+  vec_foreach (o, bm->listen_ranges)
+    if (o->len > r->len && o->len >= p.len && bgp_listen_range_has (&p, &o->prefix))
+      {
+	if (o->len == p.len)
+	  return;
+	split = 1;
+      }
+  if (!split)
+    {
+      vec_foreach (k, gk)
+	{
+	  vec_add2 (*keys, v, 1);
+	  bgp_auth_prefix_to_vpp (&p.prefix, p.len, !p.is_ip6, k, v);
+	}
+      return;
+    }
+  p.len++;
+  bgp_auth_range_keys (r, p, gk, keys);
+  (p.is_ip6 ? p.prefix.ip6.as_u8 : p.prefix.ip4.as_u8)[(p.len - 1) / 8] |=
+    0x80 >> ((p.len - 1) % 8);
+  bgp_auth_range_keys (r, p, gk, keys);
+}
+
+/* Does the listener have keys of a listen range with the address (0: any)? */
+int
+bgp_auth_range_has_keys (ip46_address_t *addr)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_listen_range_t *r;
+  bgp_tcp_key_t *gk;
+
+  vec_foreach (r, bm->listen_ranges)
+    if (!addr || bgp_listen_range_has (r, addr))
+      {
+	gk = bgp_auth_group_keys (vec_elt_at_index (bm->peer_groups, r->group - 1));
+	bgp_auth_keys_free (gk);
+	if (gk)
+	  return 1;
+      }
+  return 0;
 }
 
 /* Main thread */
@@ -122,25 +323,39 @@ bgp_auth_register (transport_ao_key_t *keys, u32 **indices)
   return rv;
 }
 
-/* The keys of the peer, or of all peers of the family (0) for a listener, go into the
- * endpoint of a connect or listen. bgp_auth_done() after it, always. */
+/* The keys of the peer, or for a listener (0) of all peers and listen ranges of the
+ * family, go into the endpoint of a connect or listen. bgp_auth_done() after it, always. */
 int
 bgp_auth_endpoint (session_endpoint_cfg_t *sep, bgp_peer_config_t *peer, u32 **indices)
 {
   transport_ao_key_t *keys = 0, *v;
   transport_endpt_ext_cfg_t *cfg;
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_listen_range_t *r;
   bgp_peer_config_t *p;
   bgp_tcp_key_t *k;
   int rv;
 
-  vec_foreach (p, bgp_get_main ()->peers)
-    if (peer ? p == peer : ip46_address_is_ip4 (&p->remote_addr) == sep->is_ip4)
+  vec_foreach (p, bm->peers)
+    if (peer ? p == peer :
+	       !p->dynamic && ip46_address_is_ip4 (&p->remote_addr) == sep->is_ip4)
       vec_foreach (k, p->tcp_keys)
 	{
 	  vec_add2 (keys, v, 1);
 	  bgp_auth_to_vpp (p, k, v);
 	}
-  rv = bgp_auth_register (keys, indices);
+  if (!peer)
+    vec_foreach (r, bm->listen_ranges)
+      if (r->is_ip6 != sep->is_ip4)
+	{
+	  k = bgp_auth_group_keys (vec_elt_at_index (bm->peer_groups, r->group - 1));
+	  if (k)
+	    bgp_auth_range_keys (r, *r, k, &keys);
+	  bgp_auth_keys_free (k);
+	}
+  *indices = 0;
+  /* their list has a length of 16 bits */
+  rv = vec_len (keys) > 16000 ? SESSION_E_NOEXTCFG : bgp_auth_register (keys, indices);
   vec_zero (keys);
   vec_free (keys);
   if (!rv && vec_len (*indices))
@@ -329,6 +544,18 @@ bgp_auth_endpoint (session_endpoint_cfg_t *sep, bgp_peer_config_t *peer, u32 **i
   return 0;
 }
 
+int
+bgp_auth_is_key_setting (u8 *setting)
+{
+  return 0;
+}
+
+int
+bgp_auth_range_has_keys (ip46_address_t *addr)
+{
+  return 0;
+}
+
 void
 bgp_auth_done (session_endpoint_cfg_t *sep, u32 **indices)
 {
@@ -424,7 +651,8 @@ bgp_ctl_peer_tcp_key (ip46_address_t *addr, u8 is_add, bgp_tcp_key_t *key)
     }
   if (bgp_is_enabled ())
     {
-      err = bgp_listen_update ();
+      if (!peer->dynamic) /* the listener has its group's */
+	err = bgp_listen_update ();
       s = bgp_session_find_by_peer (addr);
       if (s && live && s->state == BGP_STATE_ESTABLISHED)
 	bgp_auth_live_change (peer, s, is_add ? vec_end (peer->tcp_keys) - 1 : 0,
@@ -461,33 +689,18 @@ bgp_auth_show (vlib_main_t *vm, bgp_peer_config_t *peer)
 		     k->exclude_options ? " exclude-options" : "");
 }
 
-static uword
-unformat_bgp_tcp_key_alg (unformat_input_t *input, va_list *args)
-{
-  u8 *alg = va_arg (*args, u8 *);
-
-  for (int i = 0; i < BGP_TCP_KEY_MD5; i++)
-    if (unformat (input, bgp_tcp_key_alg_names[i]))
-      {
-	*alg = i;
-	return 1;
-      }
-  return 0;
-}
-
 BGP_CLI (bgp_peer_password_command, "bgp peer password",
 	 "bgp peer password <addr> <secret> | none  (TCP-MD5, RFC 2385)")
 {
   bgp_tcp_key_t key = { .alg = BGP_TCP_KEY_MD5 };
+  clib_error_t *err;
   ip46_address_t addr;
-  u8 is_add = 1;
+  u8 is_add;
 
   if (!unformat (input, "%U", unformat_bgp_addr, &addr))
     return clib_error_return (0, "peer address required");
-  if (unformat (input, "none"))
-    is_add = 0;
-  else if (!unformat (input, "%v", &key.secret))
-    return clib_error_return (0, "<secret> | none");
+  if ((err = bgp_tcp_key_parse (input, &key, &is_add)))
+    return err;
   return bgp_ctl_peer_tcp_key (&addr, is_add, &key);
 }
 
@@ -497,45 +710,13 @@ BGP_CLI (bgp_peer_tcp_ao_command, "bgp peer tcp-ao",
 	 "secret <text> | del  (RFC 5925)")
 {
   bgp_tcp_key_t key = { .alg = BGP_TCP_KEY_HMAC_SHA_1_96 };
-  u32 send_id = ~0, recv_id = ~0;
-  clib_error_t *err = 0;
+  clib_error_t *err;
   ip46_address_t addr;
-  u8 is_add = 1;
+  u8 is_add;
 
   if (!unformat (input, "%U", unformat_bgp_addr, &addr))
     return clib_error_return (0, "peer address required");
-  while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
-    {
-      if (unformat (input, "send-id %u", &send_id))
-	;
-      else if (unformat (input, "recv-id %u", &recv_id))
-	;
-      else if (unformat (input, "algorithm %U", unformat_bgp_tcp_key_alg, &key.alg))
-	;
-      else if (unformat (input, "exclude-options"))
-	key.exclude_options = 1;
-      else if (!key.secret && unformat (input, "secret %v", &key.secret))
-	;
-      else if (unformat (input, "del"))
-	is_add = 0;
-      else
-	{
-	  err = clib_error_return (0, "unknown input; expected: send-id <n> "
-				      "recv-id <n> [algorithm ...] "
-				      "[exclude-options] secret <text> | del");
-	  goto error;
-	}
-    }
-  if (send_id > 255 || recv_id > 255)
-    {
-      err = clib_error_return (0, "send-id and recv-id: 0 to 255");
-      goto error;
-    }
-  key.send_id = send_id;
-  key.recv_id = recv_id;
+  if ((err = bgp_tcp_key_parse (input, &key, &is_add)))
+    return err;
   return bgp_ctl_peer_tcp_key (&addr, is_add, &key);
-
-error:
-  bgp_tcp_key_free (&key);
-  return err;
 }
