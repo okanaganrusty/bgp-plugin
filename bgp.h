@@ -1278,6 +1278,7 @@ typedef struct
   u32 seq;          /* MAC Mobility sequence we advertise */
   u32 sw_if_index;  /* local port */
   u8 is_static;     /* a static L2 FIB entry (l2fib add ... static) */
+  u8 yielded;	    /* as in its route */
 } bgp_evpn_local_mac_t;
 
 /* A MAC whose MAC Mobility sequence went up (RFC 7432 15.1): its moves in

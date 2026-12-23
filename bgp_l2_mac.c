@@ -1981,17 +1981,22 @@ bgp_evpn_local_route_find (u32 vni, const u8 *mac, u32 *index)
  * announce it again, above the remaining remote sequence */
 static void
 bgp_evpn_static_mac_yield (bgp_vni_bd_map_t *map, const u8 *mac,
-			   bgp_evpn_local_mac_t *lm, bgp_evpn_route_t *route)
+			   bgp_evpn_local_mac_t *lm)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_evpn_rib_entry_t *best = bgp_evpn_rib_best_mac (map->vni, mac);
+  bgp_evpn_route_t *route;
   ip4_address_t vtep;
   u32 seq;
   u8 yield = bgp_evpn_l2_local_mac_vs (map->vni, mac, best, &seq, &vtep) ==
 	     BGP_EVPN_LOCAL_LOSES;
 
-  if (yield == route->mac_ip.yielded)
+  /* Every scan, every static MAC: look for the route (a walk of all of them)
+   * only when something changed */
+  if (yield == lm->yielded ||
+      !(route = bgp_evpn_local_route_find (map->vni, mac, 0)))
     return;
+  lm->yielded = yield;
   if (yield)
     {
       vlib_log_info (bm->log_class,
@@ -2059,11 +2064,11 @@ bgp_l2_mac_scan_cb (BVT (clib_bihash_kv) * kvp, void *arg)
     {
       lm = pool_elt_at_index (bm->evpn_local_macs, p[0]);
       lm->epoch = bm->evpn_scan_epoch;
-      route = bgp_evpn_local_route_find (map->vni, mac, 0);
-      if (lm->is_static && route)
-	bgp_evpn_static_mac_yield (map, mac, lm, route);
+      if (lm->is_static)
+	bgp_evpn_static_mac_yield (map, mac, lm);
       if (lm->sw_if_index == sw_if_index && lm->is_static == is_static)
 	return BIHASH_WALK_CONTINUE;
+      route = bgp_evpn_local_route_find (map->vni, mac, 0);
       /* Moved between local ports (the ESI may differ), or made static or
        * not (who may have it): withdraw and announce again */
       if (route && !route->mac_ip.yielded)
