@@ -486,9 +486,12 @@ BGP_CLI (bgp_show_peer_command, "show bgp peer", "show bgp peer <addr>")
   bgp_gtsm_show (vm, peer);
   bgp_auth_show (vm, peer);
   if (peer->bfd)
-    vlib_cli_output (vm, "    BFD: %s, %u ms x %u, closed the session %u time(s)",
+    vlib_cli_output (vm, "    BFD: %s, %u ms x %u%s, closed the session %u time(s)",
 		     s ? bgp_bfd_state_str (s) : "off", peer->bfd_interval_ms,
-		     peer->bfd_multiplier, s ? s->bfd_downs : 0);
+		     peer->bfd_multiplier,
+		     s && s->bfd_multihop && s->bfd_state != BGP_BFD_NONE ?
+		       ", multihop" : "",
+		     s ? s->bfd_downs : 0);
 
   bgp_show_peer_timers (vm, peer, s);
   bgp_show_peer_capabilities (vm, peer, s);

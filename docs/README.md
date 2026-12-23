@@ -1555,13 +1555,16 @@ peer address). They have flag `M` in `show bgp rib`. The peers still hear the
 best path only.
 
 **BFD (RFC 5882).** `bgp peer bfd <ip> on [interval <ms>] [multiplier <n>]`
-(default 300 ms × 3) runs a single-hop BFD session to the peer while the BGP
-session is Established. When BFD goes from Up to Down, the BGP session is
+(default 300 ms × 3) runs a BFD session to the peer while the BGP session is
+Established: single-hop when the peer is on a connected network, else multihop
+(RFC 5883, UDP port 4784), for example between loopbacks. The peer must choose
+the same. When BFD goes from Up to Down, the BGP session is
 closed at once (Cease, subcode 10 "BFD Down", RFC 9384), without waiting
 for the hold timer, and reconnects with the usual backoff. VPP holds traffic
 to a single-hop BFD neighbor until BFD is Up, so BFD starts only when the
 peer is Established too (its first UPDATE or End-of-RIB, or 5 s); a peer
 that does not bring BFD up within 10 s does not run it for that session.
+Traffic to a multihop neighbor is not held, but routes via its address are.
 VPP v26.10 has BFD in vnet and tells BGP about changes; from v27.02 BFD is a
 plugin, and BGP checks it every 100 ms. `show bgp peer` shows the BFD state.
 New timers and `off` leave the BGP session up: the peer is told that BFD is

@@ -869,7 +869,8 @@ typedef struct bgp_session_t_
   u8 bfd_stop;          /* being turned off: bgp_bfd_stop_step */
   f64 bfd_stop_at;      /* its next step */
   u8 bfd_owned;         /* we created the BFD session */
-  u32 bfd_sw_if_index;
+  u8 bfd_multihop;      /* RFC 5883: the peer is not on a connected network */
+  u32 bfd_sw_if_index;  /* ~0: multihop */
   ip46_address_t bfd_local;
   u32 bfd_downs;        /* BGP session closed by BFD */
   f64 bfd_started;      /* when our BFD session was created */

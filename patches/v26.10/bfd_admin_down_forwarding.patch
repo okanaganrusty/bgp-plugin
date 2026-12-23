@@ -1,13 +1,14 @@
-Subject: [PATCH] bfd: AdminDown does not take the adjacency down
+Subject: [PATCH] bfd: AdminDown does not take the neighbour down
 
 RFC 5882 section 3.2: AdminDown is not a failure of the path. Do not stop
-forwarding to the neighbour when BFD is turned off here or there.
+forwarding to the neighbour (single-hop: its adjacency; multihop: the routes
+via its address) when BFD is turned off here or there.
 ---
 diff --git a/src/vnet/adj/adj_bfd.c b/src/vnet/adj/adj_bfd.c
-index 5597e38d9..69a3bb9e7 100644
+index 5d7f6563c..b47a1a46f 100644
 --- a/src/vnet/adj/adj_bfd.c
 +++ b/src/vnet/adj/adj_bfd.c
-@@ -212,7 +212,11 @@ adj_bfd_notify (bfd_listen_event_e event,
+@@ -184,7 +184,11 @@ adj_bfd_notify (bfd_listen_event_e event,
  
          if (NULL != abd)
          {
@@ -18,5 +19,22 @@ index 5597e38d9..69a3bb9e7 100644
 +                              ADJ_BFD_STATE_UP :
 +                              adj_bfd_bfd_state_to_fib(session->local_state));
              adj_bfd_update_walk(ai);
+         }
+         /*
+diff --git a/src/vnet/fib/fib_bfd.c b/src/vnet/fib/fib_bfd.c
+index d0c56809a..398772aa3 100644
+--- a/src/vnet/fib/fib_bfd.c
++++ b/src/vnet/fib/fib_bfd.c
+@@ -127,7 +127,11 @@ fib_bfd_notify (bfd_listen_event_e event,
+ 
+         if (NULL != fed)
+         {
+-            fed->fd_bfd_state = fib_bfd_bfd_state_to_fib(session->local_state);
++            /* AdminDown, here or at the peer, is not a failure: RFC 5882 3.2 */
++            fed->fd_bfd_state = (session->local_state == BFD_STATE_admin_down ||
++                                 session->remote_state == BFD_STATE_admin_down ?
++                                 FIB_BFD_STATE_UP :
++                                 fib_bfd_bfd_state_to_fib(session->local_state));
+             fib_bfd_update_walk(fei);
          }
          /*

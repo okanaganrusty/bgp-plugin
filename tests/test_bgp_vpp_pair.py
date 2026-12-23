@@ -549,6 +549,62 @@ class PairTests(VppPair):
                           msg=f"{n}: MPLS tunnel down")
         self.wait_established()
 
+    def test_21_bfd_multihop(self):
+        """A peer that is not on a connected network gets a multihop BFD session
+        (RFC 5883): between loopbacks here. It closes the BGP session when
+        the way to the peer is lost, but not when BFD is turned off."""
+        lo = {n: f"7.7.7.{n.n}" for n in self.nodes}
+        bgp = lambda n: n.cli(f"show bgp peer {lo[n.peer]}")
+        up = lambda n: "BGP state = Established" in bgp(n)
+        for n in self.nodes:
+            ifc = n.cli("create loopback interface").strip()
+            self.addCleanup(n.cli, f"delete loopback interface intfc {ifc}")
+            n.cli(f"set interface ip address {ifc} {lo[n]}/32")
+            n.cli(f"set interface state {ifc} up")
+            way = f"{lo[n.peer]}/32 via {n.peer.ip4} memif1/0"
+            n.cli(f"ip route add {way}")
+            self.addCleanup(n.cli_quiet, f"ip route del {way}")
+            n.cli(f"bgp peer add remote {lo[n.peer]} local {lo[n]} remote-as "
+                  f"{n.peer.asn} mode {n.mode} hold-time 60 connect-retry 3")
+            self.addCleanup(n.cli, f"bgp peer delete {lo[n.peer]}")
+            n.cli(f"bgp peer enable {lo[n.peer]}")
+            n.cli(f"bgp peer bfd {lo[n.peer]} on interval 100 multiplier 3")
+        # A route via the peer's address: VPP uses it while BFD is not down
+        self.a.cli(f"ip route add 10.61.0.0/24 via {lo[self.b]}")
+        self.addCleanup(self.a.cli, f"ip route del 10.61.0.0/24 via {lo[self.b]}")
+        drops = lambda: "dpo-drop" in self.a.cli(
+            "show ip fib table 0 10.61.0.0/24")
+
+        self.a.cli(f"bgp peer connect {lo[self.b]}")
+        for n in self.nodes:
+            self.wait_for(lambda: "BFD: up," in bgp(n), 30, f"{n}: BFD not up")
+            self.assertIn("multihop", bgp(n))
+        self.assertFalse(drops())
+
+        # Off here: the peer is told, nothing stops
+        self.a.cli(f"bgp peer bfd {lo[self.b]} off")
+        end = time.time() + 8
+        while time.time() < end:
+            self.assertTrue(up(self.a) and up(self.b), "BGP closed by BFD off")
+            self.assertFalse(drops(), "BFD off stops forwarding")
+            time.sleep(0.1)
+        for n in self.nodes:
+            self.assertNotIn(lo[n.peer], n.cli("show bfd sessions"), str(n))
+        for n in self.nodes:
+            n.cli(f"bgp peer bfd {lo[n.peer]} on")
+        for n in self.nodes:
+            self.wait_for(lambda: "BFD: up," in bgp(n), 12, f"{n}: BFD not up")
+
+        # B loses its way to A
+        way = f"{lo[self.a]}/32 via {self.a.ip4} memif1/0"
+        start = time.time()
+        self.b.cli(f"ip route del {way}")
+        self.wait_for(lambda: not up(self.a), 10, "VPP-A: not closed by BFD")
+        self.assertLess(time.time() - start, 3)
+        self.assertIn("closed the session 1 time(s)", bgp(self.a))
+        self.b.cli(f"ip route add {way}")
+        self.wait_established()     # the other session is not concerned
+
 
 class TestBGPVppPairEbgp(PairTests, VppTestCase):
     """Two VPPs peering over eBGP"""

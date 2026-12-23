@@ -2,8 +2,9 @@
  * @file
  * @brief BFD for BGP peers (RFC 5882): fast failure detection.
  *
- * With "bgp peer bfd <addr> on", a single-hop BFD session runs to the peer
- * while the BGP session is Established. When BFD, having been Up, goes Down,
+ * With "bgp peer bfd <addr> on", a BFD session runs to the peer while the BGP
+ * session is Established: single-hop (RFC 5881) when the peer is on a
+ * connected network, else multihop (RFC 5883), e.g. between loopbacks. When BFD, having been Up, goes Down,
  * the BGP session is closed at once (Cease / BFD Down, RFC 9384) instead of
  * waiting for the hold timer, and reconnects with the usual idle-hold
  * backoff.
@@ -16,6 +17,9 @@
  * OpenConfirm. And a peer that does not bring BFD up within 10 s does not
  * run it: our session is deleted (the adjacency forwards again) and BFD is
  * not used until the next BGP session.
+ *
+ * A multihop session gates the routes that go via the peer's address, not
+ * what is sent to the peer itself.
  *
  * VPP v26.10 has BFD in vnet, with a listener API: a state change wakes
  * bgp-process, which acts on it at once. From v27.02 BFD is a plugin
@@ -105,6 +109,20 @@ bgp_bfd_available (void)
   return bgp_bfd_main != 0;
 }
 
+/* On a connected network? The route to it says so. */
+static int
+bgp_bfd_peer_connected (ip46_address_t *a)
+{
+  u8 v4 = ip46_address_is_ip4 (a);
+  fib_prefix_t pfx = { .fp_proto = v4 ? FIB_PROTOCOL_IP4 : FIB_PROTOCOL_IP6,
+		       .fp_len = v4 ? 32 : 128,
+		       .fp_addr = *a };
+  fib_node_index_t fei = fib_table_lookup (0, &pfx);
+
+  return fei != FIB_NODE_INDEX_INVALID &&
+	 (fib_entry_get_flags (fei) & FIB_ENTRY_FLAG_ATTACHED);
+}
+
 /* The BFD session of a BGP session, or 0. Walks the bfd pool: the bfd
  * plugin's lookup is internal, and the pool is small. */
 static bfd_session_t *
@@ -144,7 +162,7 @@ static void
 bgp_bfd_delete (bgp_session_t *s)
 {
   if (s->bfd_owned && bgp_bfd_available ())
-    bgp_bfd_del (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr);
+    bgp_bfd_del (s->bfd_multihop, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr);
   s->bfd_owned = 0;
   s->bfd_stop = 0;
 }
@@ -166,15 +184,15 @@ bgp_bfd_stop_step (bgp_session_t *s, f64 now)
   if (s->bfd_stop && now < s->bfd_stop_at)
     return;
   if (s->bfd_stop == 0 && bgp_bfd_mod && bgp_bfd_flags && peer &&
-      !bgp_bfd_mod (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr,
-		    us, us, clib_max (peer->bfd_multiplier, 3)))
+      !bgp_bfd_mod (s->bfd_multihop, s->bfd_sw_if_index, &s->bfd_local,
+		    &s->remote_addr, us, us, clib_max (peer->bfd_multiplier, 3)))
     {
       s->bfd_stop = 1;
       s->bfd_stop_at = now + 2 + peer->bfd_interval_ms * 2e-3;
     }
   else if (s->bfd_stop == 1 && peer &&
-	   !bgp_bfd_flags (vlib_get_main (), 0, s->bfd_sw_if_index, &s->bfd_local,
-			   &s->remote_addr, 0 /* AdminDown */))
+	   !bgp_bfd_flags (vlib_get_main (), s->bfd_multihop, s->bfd_sw_if_index,
+			   &s->bfd_local, &s->remote_addr, 0 /* AdminDown */))
     {
       s->bfd_stop = 2;
       s->bfd_stop_at = now + 3 + peer->bfd_interval_ms * 2e-3;
@@ -191,14 +209,16 @@ bgp_bfd_session_up (bgp_session_t *s)
   bgp_peer_config_t *peer = bgp_peer_lookup (&s->remote_addr);
   vnet_api_error_t rv;
   u32 sw_if_index, us;
+  u8 multihop;
 
   if (!peer || !peer->bfd ||
       (s->bfd_state != BGP_BFD_NONE && s->bfd_state != BGP_BFD_PENDING) ||
       !bgp_bfd_available ())
     return;
 
-  /* Single hop: the interface the peer is reached on */
+  /* Single hop: on the interface the peer is reached on. Multihop: none. */
   sw_if_index = bgp_addr_egress (&s->remote_addr);
+  multihop = sw_if_index != ~0 && !bgp_bfd_peer_connected (&s->remote_addr);
   if (sw_if_index == ~0)
     {
       vlib_log_warn (bm->log_class,
@@ -209,7 +229,9 @@ bgp_bfd_session_up (bgp_session_t *s)
   us = peer->bfd_interval_ms * 1000;
   if (s->bfd_stop) /* turned off a moment ago */
     bgp_bfd_delete (s);
-  rv = bgp_bfd_add (0, sw_if_index, &s->local_addr, &s->remote_addr, us, us,
+  if (multihop)
+    sw_if_index = ~0;
+  rv = bgp_bfd_add (multihop, sw_if_index, &s->local_addr, &s->remote_addr, us, us,
 		    peer->bfd_multiplier, 0, 0, 0);
   if (rv && rv != VNET_API_ERROR_BFD_EEXIST)
     {
@@ -218,16 +240,21 @@ bgp_bfd_session_up (bgp_session_t *s)
       return;
     }
   s->bfd_sw_if_index = sw_if_index;
+  s->bfd_multihop = multihop;
   s->bfd_local = s->local_addr;
   /* Someone else's session (configured by hand): use it, never delete it */
   s->bfd_owned = rv == 0;
   s->bfd_state = BGP_BFD_WAIT_UP;
   s->bfd_started = vlib_time_now (vlib_get_main ());
-  vlib_log_info (bm->log_class,
-		 "Peer %U: BFD started on %U (%u ms x %u)",
-		 format_bgp_addr, &s->remote_addr,
-		 format_vnet_sw_if_index_name, vnet_get_main (), sw_if_index,
-		 peer->bfd_interval_ms, peer->bfd_multiplier);
+  if (multihop)
+    vlib_log_info (bm->log_class, "Peer %U: BFD started, multihop (%u ms x %u)",
+		   format_bgp_addr, &s->remote_addr, peer->bfd_interval_ms,
+		   peer->bfd_multiplier);
+  else
+    vlib_log_info (bm->log_class, "Peer %U: BFD started on %U (%u ms x %u)",
+		   format_bgp_addr, &s->remote_addr,
+		   format_vnet_sw_if_index_name, vnet_get_main (), sw_if_index,
+		   peer->bfd_interval_ms, peer->bfd_multiplier);
 }
 
 /* Session Established: BFD starts once the peer is too (bgp_bfd_poll). */
@@ -349,8 +376,8 @@ bgp_ctl_peer_bfd (ip46_address_t *addr, u8 on, u32 interval_ms, u8 multiplier)
       bgp_bfd_stop_step (s, vlib_time_now (vlib_get_main ()));
     }
   else if (s && s->bfd_state == BGP_BFD_UP && on && s->bfd_owned && bgp_bfd_mod &&
-	   !bgp_bfd_mod (0, s->bfd_sw_if_index, &s->bfd_local, &s->remote_addr,
-			 peer->bfd_interval_ms * 1000, peer->bfd_interval_ms * 1000,
+	   !bgp_bfd_mod (s->bfd_multihop, s->bfd_sw_if_index, &s->bfd_local,
+			 &s->remote_addr, peer->bfd_interval_ms * 1000, peer->bfd_interval_ms * 1000,
 			 peer->bfd_multiplier))
     ; /* new timers for the running session */
   else if (s && (on || !s->bfd_stop))
