@@ -339,8 +339,11 @@ bgp_evpn_path_from_own (bgp_evpn_route_t *r, bgp_evpn_path_t *p)
       p->vni = r->prefix.vni;
       p->vtep = r->prefix.next_hop;
       p->ethernet_tag = r->prefix.ethernet_tag;
-      p->ip_len = 32;
-      clib_memcpy (p->ip, &r->prefix.prefix, 4);
+      p->ip_len = r->prefix.is_ip6 ? 128 : 32;
+      if (r->prefix.is_ip6)
+	clib_memcpy (p->ip, &r->prefix.prefix.ip6, 16);
+      else
+	clib_memcpy (p->ip, &r->prefix.prefix.ip4, 4);
       p->prefix_len = r->prefix.prefix_len;
       clib_memcpy (p->rmac, r->prefix.rmac, 6);
       rd_hi = r->prefix.rd_hi;

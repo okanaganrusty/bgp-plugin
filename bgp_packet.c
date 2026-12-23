@@ -1622,11 +1622,12 @@ bgp_encode_evpn_nlri (u8 *buffer, u32 offset, bgp_evpn_route_t *route)
     }
   else if (route->route_type == BGP_EVPN_IP_PREFIX)
     {
-      /* RD(8) ESI(10) Ethernet Tag(4) Prefix length(1) Prefix(4) GW IP(4)
-       * Label(3) (RFC 9136 section 3.1, IPv4) */
+      /* RD(8) ESI(10) Ethernet Tag(4) Prefix length(1) Prefix(4 or 16)
+       * GW IP(4 or 16) Label(3) (RFC 9136 section 3.1) */
       bgp_evpn_prefix_route_t *pr = &route->prefix;
+      u32 ip_bytes = pr->is_ip6 ? 16 : 4;
       buffer[offset++] = BGP_EVPN_IP_PREFIX;
-      buffer[offset++] = 34;
+      buffer[offset++] = 26 + 2 * ip_bytes;
       *(u16 *) (buffer + offset) = clib_host_to_net_u16 (1);
       offset += 2;
       *(u32 *) (buffer + offset) = pr->rd_hi;
@@ -1638,10 +1639,12 @@ bgp_encode_evpn_nlri (u8 *buffer, u32 offset, bgp_evpn_route_t *route)
       *(u32 *) (buffer + offset) = clib_host_to_net_u32 (pr->ethernet_tag);
       offset += 4;
       buffer[offset++] = pr->prefix_len;
-      clib_memcpy (buffer + offset, &pr->prefix, 4);
-      offset += 4;
-      clib_memcpy (buffer + offset, &pr->gw, 4);
-      offset += 4;
+      clib_memcpy (buffer + offset,
+		   pr->is_ip6 ? pr->prefix.ip6.as_u8 : pr->prefix.ip4.as_u8, ip_bytes);
+      offset += ip_bytes;
+      clib_memcpy (buffer + offset, pr->is_ip6 ? pr->gw.ip6.as_u8 : pr->gw.ip4.as_u8,
+		   ip_bytes);
+      offset += ip_bytes;
       offset = bgp_evpn_put_label (buffer, offset, pr->vni, 1);
     }
   else if (route->route_type == BGP_EVPN_INCLUSIVE_MULTICAST)

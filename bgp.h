@@ -1028,9 +1028,10 @@ typedef struct
   u32 rd_lo;
   u8 esi[10];
   u32 ethernet_tag;
-  ip4_address_t prefix;
+  u8 is_ip6; /* prefix and gw */
+  ip46_address_t prefix;
   u8 prefix_len;
-  ip4_address_t gw;
+  ip46_address_t gw;
   u32 vni; /* L3VNI */
   u8 rmac[6];
   ip4_address_t next_hop;
@@ -1945,8 +1946,9 @@ clib_error_t *bgp_ctl_evpn_mac_ip (u8 is_add, u8 *mac, ip4_address_t *ip,
 clib_error_t *bgp_ctl_evpn_imet (u8 is_add, u32 vni, u32 ethernet_tag,
 				 ip4_address_t *originating_ip,
 				 ip4_address_t *next_hop);
-clib_error_t *bgp_ctl_evpn_prefix (u8 is_add, ip4_address_t *prefix, u8 len,
-				   u32 l3vni, ip4_address_t *gw);
+/* gw: zero for none, else of the prefix's family */
+clib_error_t *bgp_ctl_evpn_prefix (u8 is_add, u8 is_ip6, ip46_address_t *prefix,
+				   u8 len, u32 l3vni, ip46_address_t *gw);
 clib_error_t *bgp_ctl_evpn_announce_bd (u32 bd_id);
 void bgp_send_update_withdraw (bgp_session_t *session, ip4_address_t *prefix,
 			       u8 prefix_len);

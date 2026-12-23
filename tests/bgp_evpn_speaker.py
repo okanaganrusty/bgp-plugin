@@ -256,9 +256,12 @@ def decode_evpn_nlri(rtype, b):
     elif rtype == 4:
         d.update(esi=b[8:18].hex(), orig=ip4s(b[19:23]))
     elif rtype == 5:
+        # RFC 9136 3.1: 34 octets for IPv4, 58 for IPv6
+        n, ips = (16, ip6s) if len(b) > 40 else (4, ip4s)
         d.update(esi=b[8:18].hex(), etag=struct.unpack("!I", b[18:22])[0],
-                 prefix="%s/%d" % (ip4s(b[23:27]), b[22]), gw=ip4s(b[27:31]),
-                 label=int.from_bytes(b[31:34], "big") if len(b) >= 34 else None)
+                 prefix="%s/%d" % (ips(b[23:23 + n]), b[22]),
+                 gw=ips(b[23 + n:23 + 2 * n]),
+                 label=int.from_bytes(b[23 + 2 * n:26 + 2 * n], "big"))
     return d
 
 

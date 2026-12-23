@@ -2070,25 +2070,30 @@ BGP_CLI (bgp_l3vni_command, "bgp l2vpn evpn l3vni",
   return 0;
 }
 
-/* bgp evpn {announce|withdraw} prefix <ip4/len> l3vni <vni> [gw <ip4>] */
+/* bgp evpn {announce|withdraw} prefix <ip/len> l3vni <vni> [gw <ip>] */
 clib_error_t *
-bgp_ctl_evpn_prefix (u8 is_add, ip4_address_t *prefix_in, u8 len, u32 vni,
-		     ip4_address_t *gw)
+bgp_ctl_evpn_prefix (u8 is_add, u8 is_ip6, ip46_address_t *prefix_in, u8 len,
+		     u32 vni, ip46_address_t *gw)
 {
   bgp_main_t *bm = bgp_get_main ();
   vnet_main_t *vnm = vnet_get_main ();
-  ip4_address_t prefix = *prefix_in;
+  ip46_address_t prefix = *prefix_in;
   bgp_vni_bd_map_t *map;
   u8 found = 0;
   int i;
 
-  if (len > 32 || !vni)
+  if (len > (is_ip6 ? 128 : 32) || !vni)
     return clib_error_return (0, "prefix and l3vni required");
+  if (!ip46_address_is_zero (gw) && ip46_address_is_ip4 (gw) == is_ip6)
+    return clib_error_return (0, "the gateway is not of the prefix's family");
   if (!(map = bgp_vni_bd_map_find_by_vni (vni)) || !map->is_l3vni)
     return clib_error_return (0, "VNI %u is not a configured L3VNI", vni);
   if (is_add && bgp_evpn_bvi_fib_index (map, 0) == ~0)
     return clib_error_return (0, "the BVI of L3VNI %u does not exist", vni);
-  prefix.as_u32 &= len ? clib_host_to_net_u32 (~0u << (32 - len)) : 0;
+  if (is_ip6)
+    ip6_address_mask (&prefix.ip6, &ip6_main.fib_masks[len]);
+  else
+    prefix.ip4.as_u32 &= len ? clib_host_to_net_u32 (~0u << (32 - len)) : 0;
 
   bgp_main_thread_lock ();
   /* Replace or remove an existing announcement of the same prefix. */
@@ -2096,7 +2101,8 @@ bgp_ctl_evpn_prefix (u8 is_add, ip4_address_t *prefix_in, u8 len, u32 vni,
     {
       bgp_evpn_route_t *r = vec_elt_at_index (bm->evpn_route_pool, i);
       if (r->route_type == BGP_EVPN_IP_PREFIX && r->prefix.vni == vni &&
-	  r->prefix.prefix.as_u32 == prefix.as_u32 && r->prefix.prefix_len == len)
+	  r->prefix.is_ip6 == is_ip6 && r->prefix.prefix_len == len &&
+	  ip46_address_is_equal (&r->prefix.prefix, &prefix))
 	{
 	  found = 1;
 	  if (!is_add)
@@ -2116,10 +2122,10 @@ bgp_ctl_evpn_prefix (u8 is_add, ip4_address_t *prefix_in, u8 len, u32 vni,
       r->route_type = r->prefix.route_type = BGP_EVPN_IP_PREFIX;
       r->prefix.rd_hi = bm->router_id;
       r->prefix.rd_lo = bgp_evpn_rd_number (vni);
+      r->prefix.is_ip6 = is_ip6;
       r->prefix.prefix = prefix;
       r->prefix.prefix_len = len;
-      if (gw)
-	r->prefix.gw = *gw;
+      r->prefix.gw = *gw;
       r->prefix.vni = vni;
       if (vec_len (hi->hw_address) >= 6)
 	clib_memcpy (r->prefix.rmac, hi->hw_address, 6);
@@ -2137,41 +2143,44 @@ static clib_error_t *
 bgp_evpn_prefix_command_fn (vlib_main_t *vm, unformat_input_t *input,
 			    vlib_cli_command_t *cmd)
 {
-  ip4_address_t prefix = { 0 }, gw = { 0 };
+  ip46_address_t prefix = { 0 }, gw = { 0 };
   u32 len = ~0, vni = 0;
+  u8 is_ip6 = 0;
   clib_error_t *err;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (input, "%U/%u", unformat_ip4_address, &prefix, &len))
-	;
+      if (unformat (input, "%U/%u", unformat_ip4_address, &prefix.ip4, &len))
+	is_ip6 = 0;
+      else if (unformat (input, "%U/%u", unformat_ip6_address, &prefix.ip6, &len))
+	is_ip6 = 1;
       else if (unformat (input, "l3vni %u", &vni))
 	;
-      else if (unformat (input, "gw %U", unformat_ip4_address, &gw))
+      else if (unformat (input, "gw %U", unformat_ip46_address, &gw, IP46_TYPE_ANY))
 	;
       else
 	return bgp_cli_unknown (input);
     }
-  if (len > 32)
+  if (len > (is_ip6 ? 128 : 32))
     return clib_error_return (0, "prefix and l3vni required");
-  if ((err = bgp_ctl_evpn_prefix (!cmd->function_arg, &prefix, len, vni, &gw)))
+  if ((err = bgp_ctl_evpn_prefix (!cmd->function_arg, is_ip6, &prefix, len, vni, &gw)))
     return err;
   vlib_cli_output (vm, "%s Type 5 %U/%u L3VNI %u",
-		   cmd->function_arg ? "Withdrew" : "Announced", format_ip4_address,
-		   &prefix, len, vni);
+		   cmd->function_arg ? "Withdrew" : "Announced", format_ip46_address,
+		   &prefix, is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, len, vni);
   return 0;
 }
 
 VLIB_CLI_COMMAND (bgp_evpn_announce_prefix_command, static) = {
   .path = "bgp evpn announce prefix",
-  .short_help = "bgp evpn announce prefix <ip4/len> l3vni <vni> [gw <ip4>]",
+  .short_help = "bgp evpn announce prefix <ip/len> l3vni <vni> [gw <ip>]",
   .function = bgp_evpn_prefix_command_fn,
   .function_arg = 0,
 };
 
 VLIB_CLI_COMMAND (bgp_evpn_withdraw_prefix_command, static) = {
   .path = "bgp evpn withdraw prefix",
-  .short_help = "bgp evpn withdraw prefix <ip4/len> l3vni <vni>",
+  .short_help = "bgp evpn withdraw prefix <ip/len> l3vni <vni>",
   .function = bgp_evpn_prefix_command_fn,
   .function_arg = 1,
 };

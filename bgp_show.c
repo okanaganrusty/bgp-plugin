@@ -994,8 +994,10 @@ bgp_show_evpn_routes (vlib_main_t *vm, bgp_evpn_route_t *routes,
 	case BGP_EVPN_IP_PREFIX:
 	  vni = r->prefix.vni;
 	  nh = &r->prefix.next_hop;
-	  d = format (d, "prefix %U/%u router MAC %U", format_ip4_address,
-		      &r->prefix.prefix, r->prefix.prefix_len,
+	  d = format (d, "prefix %U/%u router MAC %U", format_ip46_address,
+		      &r->prefix.prefix,
+		      r->prefix.is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4,
+		      r->prefix.prefix_len,
 		      format_ethernet_address, r->prefix.rmac);
 	  break;
 	default:

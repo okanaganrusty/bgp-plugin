@@ -104,6 +104,7 @@
  *          has a vl_api_prefix_t prefix, not vl_api_ip4_prefix_t.
  *   2.7.0  Graceful restart for IPv6 unicast: stale_ipv6 at the end of
  *          bgp_peer_stats_details; stale in bgp_route_details for IPv6.
+ *          IPv6 Type 5 prefixes of our own: bgp_evpn_prefix_add_del_v2.
  */
 
 option version = "2.7.0";
@@ -967,6 +968,18 @@ autoendian autoreply define bgp_evpn_prefix_add_del
   vl_api_ip4_prefix_t prefix;
   u32 l3vni;
   vl_api_ip4_address_t gw;
+};
+
+/** \brief The same (2.7.0) for an IPv4 or IPv6 prefix. gw: of the same family,
+    or zero for none. */
+autoendian autoreply define bgp_evpn_prefix_add_del_v2
+{
+  u32 client_index;
+  u32 context;
+  bool is_add;
+  vl_api_prefix_t prefix;
+  u32 l3vni;
+  vl_api_address_t gw;
 };
 
 /** \brief Announce the Type 3 route of a mapped bridge domain */

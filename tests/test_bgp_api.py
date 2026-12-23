@@ -262,6 +262,11 @@ class TestBGPApi(VppTestCase):
                                         next_hop="10.99.99.1")
         self.vapi.bgp_evpn_prefix_add_del(is_add=1, prefix="192.168.60.0/24",
                                           l3vni=9000)
+        self.vapi.bgp_evpn_prefix_add_del_v2(is_add=1, prefix="192.168.60.0/24",
+                                             l3vni=9000, gw="192.168.60.9")
+        self._expect_error(self.vapi.bgp_evpn_prefix_add_del_v2, "family",
+                           is_add=1, prefix="2001:db8:60::/48", l3vni=9000,
+                           gw="192.168.60.9")
         self.vapi.bgp_evpn_announce_bd(bd_id=100)
         self.vapi.bgp_evpn_mac_ip_add_del(is_add=0, mac="02:00:00:00:aa:01",
                                           vni=5000)
@@ -782,8 +787,8 @@ class TestBGPApi(VppTestCase):
         "bgp l2vpn evpn es": "bgp_evpn_es_add_del",
         "bgp l2vpn evpn limits": "bgp_set_limits", "bgp limits": "bgp_set_limits",
         "bgp l2vpn evpn dup-mac-detection": "bgp_evpn_set_dup_mac_detection",
-        "bgp evpn announce prefix": "bgp_evpn_prefix_add_del",
-        "bgp evpn withdraw prefix": "bgp_evpn_prefix_add_del",
+        "bgp evpn announce prefix": "bgp_evpn_prefix_add_del_v2",
+        "bgp evpn withdraw prefix": "bgp_evpn_prefix_add_del_v2",
         "bgp evpn announce mac-ip": "bgp_evpn_mac_ip_add_del",
         "bgp evpn withdraw mac-ip": "bgp_evpn_mac_ip_add_del",
         "bgp evpn announce imet": "bgp_evpn_imet_add_del",

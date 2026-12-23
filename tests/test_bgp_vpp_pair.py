@@ -27,6 +27,7 @@ import unittest
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from scapy.layers.inet import IP, UDP  # noqa: E402
+from scapy.layers.inet6 import IPv6  # noqa: E402
 from scapy.layers.l2 import Ether  # noqa: E402
 from scapy.packet import Raw  # noqa: E402
 
@@ -336,6 +337,38 @@ class PairTests(VppPair):
             n.cli(f"bgp evpn withdraw {cmd[n]}")
             self.wait_for(lambda: f"{n.tenant_net}.0/24" not in peer.fib(VRF),
                           msg=f"{peer}: Type 5 prefix not withdrawn")
+
+    def test_22_type5_ipv6(self):
+        """The same for IPv6 tenant subnets, over the IPv4 VTEPs."""
+        net = {n: f"2001:db8:112:{n.n}" for n in self.nodes}
+        for n in self.nodes:
+            n.cli(f"ip6 table add {VRF}")
+            for ifc, a in ((n.pg2.name, f"{net[n]}::1/64"),
+                           ("loop1", f"2001:db8:92::{n.n}/64")):
+                n.cli(f"set interface ip6 table {ifc} {VRF}")
+                n.cli(f"set interface ip address {ifc} {a}")
+                self.addCleanup(n.cli_quiet, f"set interface ip6 table {ifc} 0")
+                self.addCleanup(n.cli_quiet, f"set interface ip address del {ifc} {a}")
+            n.cli(f"set ip neighbor {n.pg2.name} {net[n]}::10 {n.pg2.remote_mac}")
+            self.addCleanup(n.cli_quiet, "bgp evpn withdraw prefix "
+                            f"{net[n]}::/64 l3vni {L3VNI}")
+            n.cli(f"bgp evpn announce prefix {net[n]}::/64 l3vni {L3VNI}")
+        fib = lambda n, p: n.cli(f"show ip6 fib table {VRF} {net[p]}::/64")
+        for n in self.nodes:
+            self.wait_for(lambda: n.peer.vtep in fib(n, n.peer),
+                          msg=f"{n}: IPv6 Type 5 prefix not in VRF {VRF}")
+        for n, peer in self.both_ways():
+            pkt = (Ether(src=n.pg2.remote_mac, dst=n.pg2.local_mac) /
+                   IPv6(src=f"{net[n]}::10", dst=f"{net[peer]}::10", hlim=64) /
+                   UDP(sport=1, dport=2) / Raw(b"\xcc" * 32))
+            rx, = self.send(n, n.pg2, [pkt] * 3, [(peer.pg2, 3)])
+            for p in rx:
+                self.assertEqual(p[Ether].dst, peer.pg2.remote_mac)
+                self.assertEqual(p[IPv6].hlim, 62, "want one hop per VPP")
+        for n, peer in self.both_ways():
+            n.cli(f"bgp evpn withdraw prefix {net[n]}::/64 l3vni {L3VNI}")
+            self.wait_for(lambda: n.vtep not in fib(peer, n),
+                          msg=f"{peer}: IPv6 Type 5 prefix not withdrawn")
 
     # ---- EVPN over MPLS ------------------------------------------------------------
     def set_encap(self, encap):

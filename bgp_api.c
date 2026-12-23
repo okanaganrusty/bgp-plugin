@@ -983,11 +983,21 @@ BGP_API_HANDLER (bgp_evpn_imet_add_del, BGP_EVPN_IMET_ADD_DEL)
 
 BGP_API_HANDLER (bgp_evpn_prefix_add_del, BGP_EVPN_PREFIX_ADD_DEL)
 {
-  ip4_address_t pfx, gw;
+  ip46_address_t pfx = { 0 }, gw = { 0 };
 
-  bgp_api_ip4_in (&pfx, mp->prefix.address);
-  bgp_api_ip4_in (&gw, mp->gw);
-  return bgp_ctl_evpn_prefix (mp->is_add, &pfx, mp->prefix.len, mp->l3vni, &gw);
+  bgp_api_ip4_in (&pfx.ip4, mp->prefix.address);
+  bgp_api_ip4_in (&gw.ip4, mp->gw);
+  return bgp_ctl_evpn_prefix (mp->is_add, 0, &pfx, mp->prefix.len, mp->l3vni, &gw);
+}
+
+BGP_API_HANDLER (bgp_evpn_prefix_add_del_v2, BGP_EVPN_PREFIX_ADD_DEL_V2)
+{
+  ip46_address_t pfx, gw;
+
+  ip_address_decode (&mp->prefix.address, &pfx);
+  ip_address_decode (&mp->gw, &gw);
+  return bgp_ctl_evpn_prefix (mp->is_add, mp->prefix.address.af == ADDRESS_IP6, &pfx,
+			      mp->prefix.len, mp->l3vni, &gw);
 }
 
 BGP_API_HANDLER (bgp_evpn_announce_bd, BGP_EVPN_ANNOUNCE_BD)

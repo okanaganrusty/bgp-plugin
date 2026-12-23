@@ -26,6 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from framework import VppTestCase  # noqa: E402
 from asfframework import VppTestRunner  # noqa: E402
+from vpp_papi_exceptions import CliFailedCommandError  # noqa: E402
 from bgp_test_lib import SpeakerTopology  # noqa: E402
 
 VNI_A, BD_A = 5000, 100
@@ -477,6 +478,31 @@ class TestBGPProtocol(SpeakerTopology, VppTestCase):
         self.wait_for(lambda: "9.13.2.2" not in fib(),
                       msg="IPv6 prefix not removed")
         self.assertEqual(self.vapi.bgp_evpn_fib_prefix_dump(vni=vni), [])
+
+        # Our own: 16-octet prefix and gateway in the NLRI, host bits cleared
+        def told(p):
+            return self.rx_routes(type=5, prefix=p)
+        own, gw = "2001:db8:b13::/48", "2001:db8:93::7"
+        self.vapi.cli(f"bgp evpn announce prefix 2001:db8:b13::5/48 l3vni {vni}")
+        self.wait_for(lambda: told(own), msg="IPv6 Type 5 route not sent")
+        r, = told(own)
+        self.assertEqual((r["gw"], r["label"]), ("::", vni))
+        self.assertTrue(r["rmac"])
+        self.assertIn(own, self.vapi.cli(f"show bgp routes vni {vni}"))
+        # Announced again with a gateway: replaced
+        self.vapi.bgp_evpn_prefix_add_del_v2(is_add=1, prefix=own, l3vni=vni, gw=gw)
+        self.wait_for(lambda: [x["gw"] for x in told(own)] == [gw],
+                      msg="gateway not sent")
+        self.vapi.cli(f"bgp evpn announce prefix ::/0 l3vni {vni}")
+        self.wait_for(lambda: told("::/0"), msg="IPv6 default route not sent")
+        for bad in (f"{own} l3vni {vni} gw 10.0.0.1", f"10.1.0.0/16 l3vni {vni} gw {gw}",
+                    f"2001:db8::/129 l3vni {vni}"):
+            with self.assertRaises(CliFailedCommandError):
+                self.vapi.cli(f"bgp evpn announce prefix {bad}")
+        self.vapi.cli(f"bgp evpn withdraw prefix ::/0 l3vni {vni}")
+        self.vapi.bgp_evpn_prefix_add_del_v2(is_add=0, prefix=own, l3vni=vni)
+        self.wait_for(lambda: not told(own) and not told("::/0"),
+                      msg="IPv6 Type 5 route not withdrawn")
 
     def test_13c_type2_host_routes(self):
         """RFC 9135 symmetric IRB: a Type 2 MAC/IP route with the L3VNI as
