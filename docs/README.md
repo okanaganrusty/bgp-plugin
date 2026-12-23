@@ -200,7 +200,7 @@ hidden visibility with explicit exports" (9c6b61f4b) libvnet exports only
 | `fib_export_query_api.patch` | Exports the FIB queries (`fib_entry_get_best_source`, `fib_entry_encode`, `fib_entry_is_resolved`, `fib_table_get_less_specific`). | **The build stops**, as above. |
 | `bfd_export_session_api.patch` | Exports the BFD session API (`bfd_udp_add_session`, `bfd_udp_del_session`, `bfd_main`), which is in the bfd plugin on 27.02. | The plugin builds, but **`bgp peer bfd` is refused**: no BFD for BGP sessions. |
 
-`test/bgp/run_tests.sh` applies the same patch set before it builds, so the
+`./run_tests.sh` applies the same patch set before it builds, so the
 tests run what the image build compiles.
 
 **TCP-MD5 and TCP-AO** come with the VPP release, not from a patch: they need
@@ -2522,21 +2522,21 @@ through the dumps and the CLI.
 
 ## Testing
 
-All suites run in VPP's test framework, from `test/bgp/run_tests.sh` (run it
-from the repository root). Run `test/bgp/run_tests.sh --help` for every option.
+All suites run in VPP's test framework, from `./run_tests.sh` (run it
+from the repository root). Run `./run_tests.sh --help` for every option.
 
 ### Running the tests
 
 **On a Mac, or any machine with Docker** (no Linux host needed):
 
 ```
-test/bgp/run_tests.sh --docker                    # fast suites, VPP v26.10
-test/bgp/run_tests.sh --docker --suite all        # everything, ~15 min
-test/bgp/run_tests.sh --docker --test test_bgp_protocol.TestBGPProtocol.test_04_add_path_receive
-test/bgp/run_tests.sh --docker --no-build --test test_bgp_peer_types   # skip the build
-test/bgp/run_tests.sh --docker --workers 2 --suite fast                # VPP with 2 workers
-test/bgp/run_tests.sh --docker --vpp-ref stable/2610                   # another VPP ref
-test/bgp/run_tests.sh --docker --vpp-ref worktree                      # your VPP tree as it is
+./run_tests.sh --docker                    # fast suites, VPP v26.10
+./run_tests.sh --docker --suite all        # everything, ~15 min
+./run_tests.sh --docker --test test_bgp_protocol.TestBGPProtocol.test_04_add_path_receive
+./run_tests.sh --docker --no-build --test test_bgp_peer_types   # skip the build
+./run_tests.sh --docker --workers 2 --suite fast                # VPP with 2 workers
+./run_tests.sh --docker --vpp-ref stable/2610                   # another VPP ref
+./run_tests.sh --docker --vpp-ref worktree                      # your VPP tree as it is
 ```
 
 The defaults assume this repository and a VPP git tree side by side, the
@@ -2554,7 +2554,7 @@ it.
 The first run creates a container (`bgp-vpp-build`) and sets it up: about
 5-10 min for the toolchain, GoBGP and a VPP build with only the plugins the
 tests need. Later runs reuse it and only rebuild what changed (seconds when
-nothing did). Logs are copied to `test/bgp/test-logs/`:
+nothing did). Logs are copied to `test-logs/`:
 `<suite>.log`, `failed/` (VPP logs of each failed test class) and
 `summary.txt`.
 
@@ -2562,12 +2562,12 @@ What happens in the container:
 1. `tests/container/setup.sh` installs the toolchain from PyPI and the Go
    module proxy: pip, cmake, ninja, ply, and GoBGP. It adds stand-ins for
    iproute2 and tshark, since nothing is installed with apt.
-2. `test/bgp/container/build.sh` checks out the VPP ref in the container
+2. `tests/container/build.sh` checks out the VPP ref in the container
    (only when it or the patch set changed), applies the patch set, builds VPP
    with the plugin
    (debug, plugins `bgp,vxlan,unittest,tap,memif`) and creates the test
    virtualenv. Your VPP tree is mounted read-only and never modified.
-3. `test/bgp/container/run.sh` runs each suite, prints a pass/fail summary,
+3. `tests/container/run.sh` runs each suite, prints a pass/fail summary,
    and exits non-zero if anything failed.
 
 **About the image:** it must already be on your machine; it's started with
@@ -2582,8 +2582,8 @@ container.
 gobgp/gobgpd on PATH for the fsm and interop suites):
 
 ```
-sudo test/bgp/run_tests.sh                 # fast suites, VPP tree in ../vpp
-sudo test/bgp/run_tests.sh --vpp ~/vpp --suite all
+sudo ./run_tests.sh                 # fast suites, VPP tree in ../vpp
+sudo ./run_tests.sh --vpp ~/vpp --suite all
 ```
 
 In this mode `run_tests.sh` builds the tree as it is checked out: it links
@@ -2591,19 +2591,7 @@ In this mode `run_tests.sh` builds the tree as it is checked out: it links
 tree's release to it when not yet applied (see [VPP patches](#vpp-patches)),
 runs `make build`, then `make test EXTERN_TESTS=test/bgp TEST=…`.
 
-**On another Docker host, over SSH** (it needs Docker and rsync):
-
-```
-test/bgp/run_remote.sh root@HOST --suite pair
-test/bgp/run_remote.sh --seed root@HOST --new-container --suite all   # refresh the toolchain too
-```
-
-It copies this repository, the VPP tree and the patches to `~/bgp-test` on the
-host, runs `run_tests.sh --docker` there with the given options, and copies the
-logs back to `test/bgp/test-logs/`. The toolchain image is made from your local
-`bgp-vpp-build` container, so run `run_tests.sh --docker` locally once first.
-
-**Anywhere:** `test/bgp/run_tests.sh --suite check` runs the speaker codec
+**Anywhere:** `./run_tests.sh --suite check` runs the speaker codec
 self-test, with no VPP needed.
 
 In both modes, Python packages come from PyPI and Go modules from
@@ -2612,7 +2600,7 @@ to a mirror).
 
 ### Suites
 
-Everything test-related is in `test/bgp/`: the test files, the shared harness
+Everything test-related is in `tests/`: the test files, the shared harness
 `bgp_test_lib.py` and the scripted speaker `bgp_evpn_speaker.py`.
 
 
@@ -2671,7 +2659,7 @@ What each file covers:
 | `test_bgp_evpn.py` | gobgp/gobgpd | Interop with GoBGP: EVPN both ways, import policy and route-maps, ADD-PATH, multihoming, Type 5, tunnels and MAC programming |
 | `test_bgp_scale.py` | python3 | Scale smoke: many tunnels and MACs, path changes, memory limits, auto-RT / import policy |
 | `test_bgp_stress.py` | python3 | Smoke and stress with four peers: IPv4 and EVPN limits (global, per peer, Cease 6/1, recovery by ROUTE-REFRESH), a flooded small BGP heap (refused, no crash, memory back), no heap growth over route and session churn, peer disable under load (every path gone at once, back on enable), bgp disable/enable, redistributed static routes. Sized by `BGP_STRESS_ROUTES`, `BGP_STRESS_FLOOD`, `BGP_STRESS_ROUNDS` |
-| `test_bgp_memcheck.py` | python3 | Memory validation with five scripted peers. One round exercises every feature that allocates: route-policy and the lists, aggregation, damping, RPKI-RTR and static ROAs, BMP, MRAI, IPv6, local-as / remove-private-AS / confederation, shutdown communication, graceful restart, peer delete and add, redistributed static routes. After a warm-up round, VPP's allocation tracer (`memory-trace on main-heap`, then `bgp memory-trace on`) lists the live allocations by call stack after each round. A call stack through the plugin whose live allocations grow in every round fails the test. Rounds: `BGP_MEMCHECK_ROUNDS` (default 4). The test build applies `test/bgp/container/vppinfra-stack-frames.patch`: without libunwind (the test image has none), VPP records no stacks |
+| `test_bgp_memcheck.py` | python3 | Memory validation with five scripted peers. One round exercises every feature that allocates: route-policy and the lists, aggregation, damping, RPKI-RTR and static ROAs, BMP, MRAI, IPv6, local-as / remove-private-AS / confederation, shutdown communication, graceful restart, peer delete and add, redistributed static routes. After a warm-up round, VPP's allocation tracer (`memory-trace on main-heap`, then `bgp memory-trace on`) lists the live allocations by call stack after each round. A call stack through the plugin whose live allocations grow in every round fails the test. Rounds: `BGP_MEMCHECK_ROUNDS` (default 4). The test build applies `tests/container/vppinfra-stack-frames.patch`: without libunwind (the test image has none), VPP records no stacks |
 | `test_bgp_rfc.py` | python3 | BGP-4 protocol features with five scripted peers:<br>• message header, OPEN and repeated-attribute errors; hold time negotiation<br>• received / advertised counts against what each peer really has<br>• only known peers: unconfigured address, disabled peer, wrong local address refused<br>• 4-octet AS: negotiation, AS4_PATH with a 2-octet peer, loop and first-AS checks<br>• next-hop tracking (unreachable, through itself)<br>• communities, NO_EXPORT / NO_ADVERTISE, unknown attributes, AGGREGATOR<br>• RFC 7606 treat-as-withdraw, unrecognized well-known 3/2<br>• Graceful Restart: stale routes kept, End-of-RIB, stale-path time, admin disable<br>• prefix-list in (ge/le, changed while in use), community-list out<br>• route reflection, ECMP, BFD<br>• route-policy in and out, LLGR, ADD-PATH IPv4, IPv6 unicast, RFC 8950<br>• IPv6 route reflection, ECMP and RPKI (static ROAs, RTR IPv6 Prefix PDUs, reject-invalid, policy)<br>• RFC 9003, RFC 8654, GTSM<br>• remove-private-AS, local-as dual-as / prepend-inbound, confederations<br>• aggregation, update batching, MRAI, flap damping<br>• RPKI (RTR cache stub with version fallback, static ROAs, reject-invalid, policy), BMP (station stub)<br>• IPv6 ADD-PATH, default-originate, peer groups and dynamic neighbors<br>• lists and route-policies deleted and created again (slot reuse) |
 
 `bgp_evpn_speaker.py` is the scripted speaker the python3-only suites use. It
@@ -2708,7 +2696,7 @@ the same behaviour deterministically.
 
 ### Long-running lab
 
-`test/bgp/lab/lab.sh` runs a lab that stays up, outside the test framework:
+`tests/lab/lab.sh` runs a lab that stays up, outside the test framework:
 two VPPs peered over a memif (AS 65001 and 65002), a GoBGP peer of VPP-A
 (AS 65010, 500 IPv4 routes and three EVPN MACs), an FRR peer of VPP-A (AS
 65020, an IPv4 and an IPv6 session, with BFD), and a host behind each VPP in
@@ -2717,10 +2705,10 @@ that a connection from another address is refused.
 
 The lab runs in its own container, `bgp-lab`, because a test run stops
 every VPP and namespace in the test container. Build VPP once with
-`run_tests.sh --docker` (or `run_remote.sh` for another host), then:
+`run_tests.sh --docker`, then:
 
 ```
-test/bgp/lab/deploy.sh [root@HOST]          # (re)start the lab container
+tests/lab/deploy.sh [root@HOST]          # (re)start the lab container
 docker exec bgp-lab /lab/lab.sh status
 docker exec -it bgp-lab /lab/lab.sh cli a     # or b
 docker exec bgp-lab /lab/lab.sh ping          # host A -> host B over VXLAN
@@ -2827,7 +2815,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | No vxlan plugin: speaker only, routes stored not programmed, both families | peer_types SpeakerOnly `test_01`–`test_03` |
 | Passive side of a live session; both sides active at once | vpp_pair `test_01`, `test_14` |
 | Peer process killed and restarted | vpp_pair `test_16` |
-| Main-thread processing with workers | fsm (`TestBGPSessionFSMWorkers`); `test/bgp/run_tests.sh --workers 2` (any suite) |
+| Main-thread processing with workers | fsm (`TestBGPSessionFSMWorkers`); `./run_tests.sh --workers 2` (any suite) |
 | **Capabilities** | |
 | MP, Route Refresh, Enhanced RR offered; End-of-RIB sent | protocol `test_01` |
 | Address families gated by the peer's capabilities | protocol `test_09` |
@@ -2948,7 +2936,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 
 ### Before changing the policy engine
 
-Run `test/bgp/run_tests.sh --docker --suite all` on a clean tree and keep the result as the
+Run `./run_tests.sh --docker --suite all` on a clean tree and keep the result as the
 baseline. Policy changes touch import/export (`bgp_evpn_rt_import_match`,
 `bgp_evpn_put_rts`) and the IPv4 RIB, so the import-policy rows above, and
 the protocol and scale suites, are the ones to re-run on every change.
@@ -2990,9 +2978,9 @@ the protocol and scale suites, are the ones to re-run on every change.
 | `bgp_api.c` | Binary API handlers (`bgp_evpn.api`): translate and call the `bgp_ctl_*` operations |
 | `bgp_evpn.api` | Binary API definitions |
 | `FEATURE.yaml` | VPP feature description |
-| `../../test/bgp/` | Test suites, the shared harness `bgp_test_lib.py`, the scripted speaker `bgp_evpn_speaker.py`, its RPKI-RTR cache and BMP station stubs `rtr_bmp_stub.py`, FRR in a namespace `bgp_frr.py` |
-| `../../test/bgp/run_tests.sh` | Runs the suites, natively on Linux or in Docker (`--docker`) |
-| `../../test/bgp/container/` | Docker mode: toolchain setup, VPP build and suite runner |
+| `tests/` | Test suites, the shared harness `bgp_test_lib.py`, the scripted speaker `bgp_evpn_speaker.py`, its RPKI-RTR cache and BMP station stubs `rtr_bmp_stub.py`, FRR in a namespace `bgp_frr.py` |
+| `run_tests.sh` | Runs the suites, natively on Linux or in Docker (`--docker`) |
+| `tests/container/` | Docker mode: toolchain setup, VPP build and suite runner |
 
 ### Session state machine
 

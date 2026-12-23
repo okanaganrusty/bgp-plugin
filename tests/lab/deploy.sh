@@ -2,11 +2,11 @@
 # Start the long-running BGP lab (lab.sh) in its own container, bgp-lab,
 # here or on another host over SSH:
 #
-#   test/bgp/lab/deploy.sh               # this machine
-#   test/bgp/lab/deploy.sh root@HOST     # another host
+#   tests/lab/deploy.sh               # this machine
+#   tests/lab/deploy.sh root@HOST     # another host
 #
 # The host must have the test container bgp-vpp-build with VPP and the bgp
-# plugin built (run_tests.sh --docker, or run_remote.sh for another host). Its
+# plugin built (run_tests.sh --docker). Its
 # current state becomes the image bgp-lab:latest; a running lab
 # container is replaced. Redeploy after a rebuild to pick up a new plugin.
 #
