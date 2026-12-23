@@ -916,10 +916,11 @@ typedef struct bgp_session_t_
   /* Long-lived graceful restart (RFC 9494, IPv4 unicast) */
   u8 peer_llgr;         /* the peer's OPEN had the capability */
   u8 peer_llgr_afis, peer_llgr_fwd;
-  u32 peer_llst;        /* its IPv4 long-lived stale time, s */
-  u8 gr_llgr_ok;        /* this restart may go long-lived */
-  u8 gr_llgr_active;    /* the IPv4 stale routes are LLGR_STALE */
-  u32 gr_llst;
+  u32 peer_llst[2];     /* its long-lived stale times, s: IPv4, IPv6 */
+  u8 gr_llgr_ok;        /* BGP_GR_*: may go long-lived in this restart */
+  u8 gr_llgr_active;    /* BGP_GR_*: the stale routes are LLGR_STALE */
+  u32 gr_llst[2];
+  f64 gr_ll_end[2];     /* when they go */
   u8 tx_overflow;       /* backlog over BGP_TX_BACKLOG_MAX: reset by
 			 * bgp-process (not from inside a send loop) */
   u64 tx_backlog_peak;
@@ -2563,6 +2564,7 @@ void bgp_gr_end_of_rib (bgp_session_t *s, u16 afi, u8 safi);
 void bgp_gr_tick (bgp_session_t *s, f64 now);
 void bgp_gr_purge_all (bgp_session_t *s, const char *why);
 u32 bgp_rib_peer_llgr (u32 peer_session_index, u32 *gone);
+u32 bgp_rib6_peer_llgr (u32 session_index, u32 *gone);
 u32 *bgp_route_communities (u8 *pass_attrs);
 u8 *bgp_pass_with_communities (u8 *pass, u32 *comms);
 /* Bits of peer_gr_afis, gr_stale, ... */

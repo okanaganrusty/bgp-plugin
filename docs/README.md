@@ -1713,12 +1713,12 @@ not part of it. `set community none`
 removes every community; `add` / `delete` change them.
 
 **Long-Lived Graceful Restart, helper (RFC 9494).** VPP sends the LLGR
-capability with no address family. When a peer that has LLGR for IPv4
+capability with no address family. When a peer that has LLGR for IPv4 or IPv6
 unicast restarts and its Graceful Restart time ends (or it has no GR), its
 routes stay for its long-lived stale time with the LLGR_STALE community:
 they are used only when there is no other path (flag `L` in `show bgp
-rib`) and are sent only to peers that have LLGR. Routes with NO_LLGR are
-removed. IPv6 and EVPN routes go when the restart time ends.
+rib` and `show bgp ipv6`) and are sent only to peers that have LLGR. Routes
+with NO_LLGR are removed. IPv4 and IPv6 each have their own time. EVPN routes go when the restart time ends.
 
 **ADD-PATH for IPv4 and IPv6 unicast (RFC 7911).** `bgp peer add-path <ip>
 ipv4-unicast|ipv6-unicast receive|send|both|disable`. Receive: every path of

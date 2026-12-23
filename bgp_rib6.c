@@ -59,6 +59,11 @@ bgp_rib6_cmp_pre_med (bgp_rib6_path_t *a, bgp_rib6_path_t *b)
   u32 la = vec_len (a->as_path) - a->confed_len + a->as_set;
   u32 lb = vec_len (b->as_path) - b->confed_len + b->as_set;
 
+  int ll_a = (a->wk & BGP_WK_LLGR_STALE) != 0;
+  int ll_b = (b->wk & BGP_WK_LLGR_STALE) != 0;
+
+  if (ll_a != ll_b)
+    return ll_a - ll_b;
   if (a->local_pref != b->local_pref)
     return a->local_pref > b->local_pref ? -1 : 1;
   if (a->local != b->local)
@@ -139,6 +144,7 @@ bgp_rib6_why_path (bgp_rib6_path_t *p, bgp_why_path_t *w)
     .id = p->originator_id ? p->originator_id : p->peer_bgp_id,
     .cluster_len = p->cluster_len,
     .own = p->local,
+    .llgr = (p->wk & BGP_WK_LLGR_STALE) != 0,
     .origin = p->origin,
     .internal = p->from_ibgp || p->from_confed,
     .v6 = 1,
@@ -197,6 +203,9 @@ bgp_rib6_may_advertise (bgp_session_t *to, bgp_rib6_path_t *p)
   if (p->local)
     return 1;
   if (p->wk & BGP_WK_NO_ADVERTISE)
+    return 0;
+  /* RFC 9494 4.3: to LLGR speakers only */
+  if ((p->wk & BGP_WK_LLGR_STALE) && !to->peer_llgr)
     return 0;
   if (bgp_wk_no_export (p->wk, to))
     return 0;
@@ -792,6 +801,36 @@ u32
 bgp_rib6_purge_peer_stale (u32 session_index)
 {
   return bgp_rib6_delete_peer (session_index, 1);
+}
+
+/* Long-lived graceful restart, as bgp_rib_peer_llgr for IPv4 */
+u32
+bgp_rib6_peer_llgr (u32 session_index, u32 *gone)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_rib6_path_t *p;
+  u32 *mark = 0, *i, n;
+
+  *gone = 0;
+  pool_foreach (p, bm->rib6_paths)
+    if (!p->local && p->session_index == session_index && p->stale)
+      vec_add1 (mark, p - bm->rib6_paths);
+  n = vec_len (mark);
+  vec_foreach (i, mark)
+    {
+      p = bgp_rib6_path (*i);
+      if (p->wk & BGP_WK_NO_LLGR)
+	{
+	  ip6_address_t prefix = p->prefix;
+	  bgp_rib6_del (&prefix, p->len, session_index, p->path_id);
+	  (*gone)++;
+	  continue;
+	}
+      p->wk |= BGP_WK_LLGR_STALE;
+      bgp_rib6_update (bgp_rib6_find (&p->prefix, p->len), *i);
+    }
+  vec_free (mark);
+  return n - *gone;
 }
 
 /* --- Adj-RIB-In (soft-reconfiguration inbound), as bgp.c for IPv4 ------ */

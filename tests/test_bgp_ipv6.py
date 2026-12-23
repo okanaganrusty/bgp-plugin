@@ -1141,6 +1141,75 @@ class TestBGPIpv6(VppState, VppTestCase):
         self.installed(gone, None)
         self.assertEqual(stats().ipv6_routes, 0)
 
+    def test_28_long_lived_graceful_restart(self):
+        """RFC 9494 for IPv6: after the restart time the routes are LLGR_STALE:
+        used only without another path, sent only to LLGR peers, with the
+        community; NO_LLGR routes go. IPv4 and IPv6 have their own times."""
+        a, c = self.s["a"], self.s["c"]
+        off = dict(gr=None, eor=False, refuse=False, llgr=None)
+        self.addCleanup(self.reopen, a, **off)
+        self.addCleanup(self.reopen, c, llgr=None)
+        self.reopen(c, llgr={"time": 60, "afis": ["ipv6"]})
+        gr = {"time": 2, "afis": ["ipv6"], "fwd": True}
+        both, only, nollgr = P6, Q6, "2001:db8:28::/48"
+        own4 = "203.0.113.0/24"
+
+        def flags(p, n="a"):
+            m = re.search(rf"^  {re.escape(p)} .*? peer +\d+ +(\S+) +"
+                          rf"{re.escape(self.s[n].ip)} ",
+                          self.cli("show bgp ipv6"), re.M)
+            return m.group(1) if m else ""
+
+        def start(ll):
+            self.reopen(a, gr=gr, eor=True, llgr=ll, refuse=False)
+            for p in (both, only):
+                self.installed(p, self.ADDR6["a"])
+            self.assertIn(f"Peer long-lived: stale time {ll['time']} s, "
+                          "preserves: ipv6-unicast",
+                          self.cli(f"show bgp peer {a.ip}"))
+            a.cmd("config", refuse=True)
+            a.cmd("close")
+            self.wait_for(lambda: "L" in flags(only), 15, "not long-lived")
+        self.add6("a", both)
+        self.add6("a", only)
+        self.add6("a", nollgr, communities=["65535:7"])
+        self.add6("b", both, as_path=[65002, 65002, 65002])
+        self.addCleanup(a.withdraw, own4)
+        a.add(own4, nexthop=self.ADDR4["a"])
+        start({"time": 60, "afis": ["ipv6"]})
+        self.assertNotIn(own4, self.fib(), "IPv4 is not in its LLGR capability")
+        # The longer path of b now; the stale one where there is no other
+        self.installed(both, self.ADDR6["b"])
+        self.assertEqual(self.fib6().get(only), {self.ADDR6["a"]})
+        self.installed(nollgr, None)
+        self.assertRegex(self.cli("show bgp ipv6 detail"),
+                         "not best: long-lived stale")
+        r, = [r for r in self.vapi.bgp_route_dump(afi_safi=2, use_prefix=True,
+                                                  prefix=only)]
+        self.assertTrue(r.llgr_stale)
+        self.hears("c", only)
+        self.wait_for(lambda: "65535:6" in self.got("c", only)["communities"],
+                      10, "no LLGR_STALE community")
+        self.silent("b", only)
+
+        # Back: End-of-RIB, and the routes are normal ones
+        n = a.sessions()
+        a.cmd("config", refuse=False)
+        self.cli(f"bgp peer connect {a.ip}")
+        a.up(n)
+        self.installed(both, self.ADDR6["a"])
+        self.assertNotIn("L", flags(only))
+        self.hears("b", only)
+        self.installed(nollgr, self.ADDR6["a"])
+
+        # It does not come back in the long-lived time
+        start({"time": 4, "afis": ["ipv6"]})
+        self.installed(only, None)
+        self.silent("c", only)
+        x, = self.vapi.bgp_peer_stats_dump(remote_addr=a.ip)
+        self.assertFalse(x.stale_ipv6)
+        self.assertEqual(x.ipv6_routes, 0)
+
     def test_30_disable_enable(self):
         """"bgp disable" takes the learned routes out of the FIB and the RIB
         and keeps our networks, also one added while disabled; after "bgp

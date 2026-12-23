@@ -3453,6 +3453,27 @@ bgp_ipv6_next_hop (bgp_session_t *s, bgp_rib6_path_t *p, bgp_policy_route_t *r,
   return 1;
 }
 
+/* A long-lived stale route carries LLGR_STALE (RFC 9494 4.3) */
+static void
+bgp_put_llgr_stale (bgp_policy_route_t *r, u8 wk)
+{
+  u32 *c;
+
+  if (!(wk & BGP_WK_LLGR_STALE))
+    return;
+  c = vec_dup (bgp_route_communities (r->pass_attrs));
+  if (vec_search (c, BGP_COMM_LLGR_STALE) == ~0)
+    {
+      vec_add1 (c, BGP_COMM_LLGR_STALE);
+      u8 *np = bgp_pass_with_communities (r->pass_attrs, c);
+      if (r->pass_new)
+	vec_free (r->pass_attrs);
+      r->pass_attrs = np;
+      r->pass_new = 1;
+    }
+  vec_free (c);
+}
+
 /* The best path of an IPv6 prefix, in MP_REACH_NLRI, as the route-policy
  * changed it (r). Next hop, unless the policy sets it: to eBGP or for our own
  * networks, ours (bgp_rib6_local_nh); to iBGP, unchanged. Returns 0 if it was
@@ -3505,6 +3526,7 @@ bgp_send_ipv6_announce (bgp_session_t *s, bgp_rib6_path_t *p,
   buffer[offset++] = p->len;
   clib_memcpy (buffer + offset, &p->prefix, bytes);
   offset += bytes;
+  bgp_put_llgr_stale (r, p->wk);
   offset = bgp_put_pass_attrs (s, buffer, offset, r->pass_attrs);
   /* Reflected: ORIGINATOR_ID, CLUSTER_LIST (RFC 4456) */
   if (!p->local)
@@ -3724,21 +3746,7 @@ bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
   if ((internal && entry->med) || pr.med_set)
     offset = bgp_put_med (buffer, offset, pr.med_set ? pr.med : entry->med);
 
-  /* A long-lived stale route carries LLGR_STALE (RFC 9494 4.3) */
-  if (entry->wk & BGP_WK_LLGR_STALE)
-    {
-      u32 *c = vec_dup (bgp_route_communities (pr.pass_attrs));
-      if (vec_search (c, BGP_COMM_LLGR_STALE) == ~0)
-	{
-	  vec_add1 (c, BGP_COMM_LLGR_STALE);
-	  u8 *np = bgp_pass_with_communities (pr.pass_attrs, c);
-	  if (pr.pass_new)
-	    vec_free (pr.pass_attrs);
-	  pr.pass_attrs = np;
-	  pr.pass_new = 1;
-	}
-      vec_free (c);
-    }
+  bgp_put_llgr_stale (&pr, entry->wk);
 
   /* Communities, aggregation and unknown transitive attributes */
   offset = bgp_put_pass_attrs (session, buffer, offset, pr.pass_attrs);

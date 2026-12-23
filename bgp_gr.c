@@ -22,13 +22,13 @@
  * routes is kept when the connection closes, also for a passive peer, and
  * the peer's next connection reuses it.
  *
- * Long-lived graceful restart (RFC 9494), IPv4 unicast: when the peer
- * also lists IPv4 in its LLGR capability, its stale IPv4 routes are not
+ * Long-lived graceful restart (RFC 9494), IPv4 and IPv6 unicast: when the
+ * peer also lists the family in its LLGR capability, its stale routes are not
  * removed when the restart time ends (or at once, with no restart time):
  * they get LLGR_STALE, become least preferred, are sent only to peers that
  * have the LLGR capability (with the LLGR_STALE community), and stay for
- * the peer's long-lived stale time. Routes with NO_LLGR are removed then.
- * IPv6 and EVPN routes are not kept long-lived. We advertise the LLGR capability with
+ * the peer's long-lived stale time of the family. Routes with NO_LLGR are removed then.
+ * EVPN routes are not kept long-lived. We advertise the LLGR capability with
  * no address family (we understand LLGR_STALE; we keep nothing over our own
  * restart).
  *
@@ -48,6 +48,9 @@ bgp_gr_afi_bit (u16 afi, u8 safi)
     return BGP_GR_EVPN;
   return 0;
 }
+
+/* The families that can go long-lived, as in peer_llst */
+static const u8 bgp_gr_ll_afi[2] = { BGP_GR_IPV4, BGP_GR_IPV6 };
 
 static u8 *
 format_bgp_gr_afis (u8 *s, va_list *va)
@@ -118,8 +121,9 @@ bgp_gr_parse_llgr (bgp_session_t *s, u8 *v, u32 len)
       s->peer_llgr_afis |= bit;
       if (v[o + 3] & 0x80)
 	s->peer_llgr_fwd |= bit;
-      if (bit == BGP_GR_IPV4)
-	s->peer_llst = (v[o + 4] << 16) | (v[o + 5] << 8) | v[o + 6];
+      for (int i = 0; i < 2; i++)
+	if (bit == bgp_gr_ll_afi[i])
+	  s->peer_llst[i] = (v[o + 4] << 16) | (v[o + 5] << 8) | v[o + 6];
     }
 }
 
@@ -139,8 +143,7 @@ bgp_gr_purge (bgp_session_t *s, u8 afis, const char *why)
   if ((afis & BGP_GR_EVPN) && bgp_get_main ()->evpn_rib.initialized)
     ne = bgp_evpn_rib_purge_peer_stale (&s->remote_addr);
   s->gr_stale &= ~afis;
-  if (!(s->gr_stale & BGP_GR_IPV4))
-    s->gr_llgr_active = 0;
+  s->gr_llgr_active &= s->gr_stale;
   if (!s->gr_stale)
     s->gr_deadline = 0;
   vlib_log_info (bgp_get_main ()->log_class,
@@ -181,14 +184,13 @@ bgp_gr_session_down (bgp_session_t *s, bgp_state_t old_state)
   if ((!s->peer_gr && !s->peer_llgr) || !peer || peer->gr_disabled ||
       vlib_get_thread_index () != 0)
     return 0;
-  u8 ll_ok = s->peer_llgr && (s->peer_llgr_afis & BGP_GR_IPV4) &&
-	     s->mp_reach_ipv4_unicast && s->peer_llst > 0;
-  keep = (s->peer_gr ? s->peer_gr_afis : 0) &
-	 ((s->mp_reach_ipv4_unicast ? BGP_GR_IPV4 : 0) |
-	  (s->mp_reach_ipv6_unicast ? BGP_GR_IPV6 : 0) |
-	  (s->mp_evpn ? BGP_GR_EVPN : 0));
-  if (ll_ok)
-    keep |= BGP_GR_IPV4;
+  u8 ll_ok = 0, afis = (s->mp_reach_ipv4_unicast ? BGP_GR_IPV4 : 0) |
+		       (s->mp_reach_ipv6_unicast ? BGP_GR_IPV6 : 0) |
+		       (s->mp_evpn ? BGP_GR_EVPN : 0);
+  for (int i = 0; i < 2; i++)
+    if (s->peer_llgr && s->peer_llst[i])
+      ll_ok |= bgp_gr_ll_afi[i] & s->peer_llgr_afis & afis;
+  keep = ((s->peer_gr ? s->peer_gr_afis : 0) & afis) | ll_ok;
   if (!keep)
     return 0;
 
@@ -206,7 +208,8 @@ bgp_gr_session_down (bgp_session_t *s, bgp_state_t old_state)
     bgp_evpn_rib_peer_down (&s->remote_addr);
   s->gr_stale = keep;
   s->gr_llgr_ok = ll_ok;
-  s->gr_llst = s->peer_llst;
+  s->gr_llst[0] = s->peer_llst[0];
+  s->gr_llst[1] = s->peer_llst[1];
   s->gr_llgr_active = 0;
   /* Restart time; none (no GR, or 0) goes long-lived at the next tick */
   s->gr_deadline = vlib_time_now (vlib_get_main ()) +
@@ -233,9 +236,10 @@ bgp_gr_session_established (bgp_session_t *s)
   fwd = s->peer_gr ? s->peer_gr_fwd & s->peer_gr_afis : 0;
   /* Long-lived: the LLGR capability's Forwarding State bit (RFC 9494 4.2) */
   if (s->gr_llgr_active)
-    fwd = (fwd & ~BGP_GR_IPV4) |
-	  (s->peer_llgr ? s->peer_llgr_fwd & s->peer_llgr_afis & BGP_GR_IPV4 :
-			  0);
+    fwd = (fwd & ~s->gr_llgr_active) |
+	  (s->peer_llgr ?
+	     s->peer_llgr_fwd & s->peer_llgr_afis & s->gr_llgr_active :
+	     0);
   s->gr_llgr_active = 0;
   bgp_gr_purge (s, s->gr_stale & ~fwd,
 		"forwarding state not kept by the peer");
@@ -259,25 +263,45 @@ bgp_gr_tick (bgp_session_t *s, f64 now)
 
   if (!s->gr_stale || !s->gr_deadline || now < s->gr_deadline)
     return;
-  if (s->state != BGP_STATE_ESTABLISHED && s->gr_llgr_ok &&
-      !s->gr_llgr_active && (s->gr_stale & BGP_GR_IPV4))
+  if (s->state != BGP_STATE_ESTABLISHED &&
+      (s->gr_llgr_active || (s->gr_llgr_ok & s->gr_stale)))
     {
-      /* Restart time over: long-lived for IPv4, the rest goes */
-      bgp_gr_purge (s, s->gr_stale & ~BGP_GR_IPV4, "restart time expired");
-      kept = bgp_rib_peer_llgr (s->session_index, &gone);
-      s->gr_llgr_active = 1;
-      s->gr_deadline = now + s->gr_llst;
-      vlib_log_warn (bgp_get_main ()->log_class,
-		     "Peer %U long-lived graceful restart: %u IPv4 route(s) "
-		     "LLGR_STALE for up to %u s, %u with NO_LLGR removed",
-		     format_bgp_addr, &s->remote_addr, kept, s->gr_llst,
-		     gone);
+      if (!s->gr_llgr_active)
+	{
+	  /* Restart time over: long-lived, and the other families go */
+	  bgp_gr_purge (s, s->gr_stale & ~s->gr_llgr_ok,
+			"restart time expired");
+	  s->gr_llgr_active = s->gr_stale;
+	  for (int i = 0; i < 2; i++)
+	    {
+	      if (!(s->gr_llgr_active & bgp_gr_ll_afi[i]))
+		continue;
+	      kept = i ? bgp_rib6_peer_llgr (s->session_index, &gone) :
+			 bgp_rib_peer_llgr (s->session_index, &gone);
+	      s->gr_ll_end[i] = now + s->gr_llst[i];
+	      vlib_log_warn (bgp_get_main ()->log_class,
+			     "Peer %U long-lived graceful restart: %u IPv%u "
+			     "route(s) LLGR_STALE for up to %u s, %u with "
+			     "NO_LLGR removed",
+			     format_bgp_addr, &s->remote_addr, kept, i ? 6 : 4,
+			     s->gr_llst[i], gone);
+	    }
+	}
+      s->gr_deadline = 0;
+      for (int i = 0; i < 2; i++)
+	{
+	  if (!(s->gr_llgr_active & bgp_gr_ll_afi[i]))
+	    continue;
+	  if (now >= s->gr_ll_end[i])
+	    bgp_gr_purge (s, bgp_gr_ll_afi[i], "long-lived stale time expired");
+	  else if (!s->gr_deadline || s->gr_ll_end[i] < s->gr_deadline)
+	    s->gr_deadline = s->gr_ll_end[i];
+	}
       return;
     }
   bgp_gr_purge_all (s, s->state == BGP_STATE_ESTABLISHED ?
 			 "stale-path time expired" :
-		       s->gr_llgr_active ? "long-lived stale time expired" :
-					   "restart time expired");
+			 "restart time expired");
 }
 
 void
@@ -299,10 +323,16 @@ bgp_gr_show (vlib_main_t *vm, bgp_peer_config_t *peer, bgp_session_t *s)
     vlib_cli_output (vm, "      Peer: restart time %u s, preserves:%U%s",
 		     s->peer_gr_time, format_bgp_gr_afis, s->peer_gr_afis,
 		     s->peer_gr_afis ? "" : " none");
-  if (s->peer_llgr)
+  if (s->peer_llgr && s->peer_llst[0] && s->peer_llst[1] &&
+      s->peer_llst[0] != s->peer_llst[1])
+    vlib_cli_output (vm, "      Peer long-lived: stale time %u s for IPv4, %u "
+		     "s for IPv6, preserves:%U",
+		     s->peer_llst[0], s->peer_llst[1], format_bgp_gr_afis,
+		     s->peer_llgr_afis);
+  else if (s->peer_llgr)
     vlib_cli_output (vm, "      Peer long-lived: stale time %u s, "
 		     "preserves:%U%s",
-		     s->peer_llst, format_bgp_gr_afis, s->peer_llgr_afis,
+		     clib_max (s->peer_llst[0], s->peer_llst[1]), format_bgp_gr_afis, s->peer_llgr_afis,
 		     s->peer_llgr_afis ? "" : " none");
   if (s->gr_stale)
     vlib_cli_output (vm, "      Keeping stale routes:%U%s (%U left)",

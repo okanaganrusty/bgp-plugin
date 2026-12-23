@@ -794,11 +794,12 @@ bgp_show_rib6 (vlib_main_t *vm, bgp_show_filter_t *f)
 	  path = format (path, "; ll %U", format_ip6_address, &p->nh_ll);
 	if (p->path_id)
 	  path = format (path, " id:%u", p->path_id);
-	u8 *fl = format (0, "%s%s%s",
+	u8 *fl = format (0, "%s%s%s%s",
 			 p->multipath  ? "VMF" :
 			 !p->best      ? "V" :
 			 rp->installed ? "VBF" : "VB",
 			 p->stale ? "S" : "",
+			 (p->wk & BGP_WK_LLGR_STALE) ? "L" : "",
 			 p->rpki == BGP_RPKI_VALID   ? "R" :
 			 p->rpki == BGP_RPKI_INVALID ? "I" : "");
 	vlib_cli_output (vm, "  %-*v  %-*U  %-9s  %-10u  %-6v  %-*v  %-10u  %-13v  %-13v  %v", w,

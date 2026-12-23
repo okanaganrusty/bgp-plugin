@@ -342,7 +342,7 @@ bgp_session_state_change (bgp_session_t *session, bgp_state_t new_state)
 	session->peer_gr = session->peer_gr_afis = session->peer_gr_fwd = 0;
 	session->peer_llgr = session->peer_llgr_afis = 0;
 	session->peer_llgr_fwd = 0;
-	session->peer_llst = 0;
+	session->peer_llst[0] = session->peer_llst[1] = 0;
 	if (kept)
 	  {
 	    session->mp_reach_ipv4_unicast = session->mp_evpn = 0;
