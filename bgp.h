@@ -330,6 +330,30 @@ typedef enum
 #define BGP_EVPN_SUB_ESI_LABEL 0x01   /* flags bit 0: single-active */
 #define BGP_EVPN_SUB_ES_IMPORT 0x02   /* 6-byte ES-Import route target */
 #define BGP_EVPN_SUB_ROUTER_MAC 0x03  /* 6-byte router MAC (RFC 9135) */
+#define BGP_EVPN_SUB_DF_ELECTION 0x06 /* RFC 8584 2.2, RFC 9785 3 */
+
+/* DF election: the algorithm, the capability bitmap (bit 0 is the first bit
+ * on the wire) and the preference of one PE */
+#define BGP_EVPN_DF_MODULO 0
+#define BGP_EVPN_DF_HRW 1
+#define BGP_EVPN_DF_HIGHEST_PREF 2
+#define BGP_EVPN_DF_LOWEST_PREF 3
+#define BGP_EVPN_DF_CAP_DP 0x8000    /* bit 0: Don't Preempt */
+#define BGP_EVPN_DF_CAP_AC_DF 0x4000 /* bit 1 */
+#define BGP_EVPN_DF_DEFAULT_PREF 32767
+
+typedef struct
+{
+  u8 alg;
+  u16 caps;
+  u16 pref;
+} bgp_evpn_df_t;
+
+typedef struct
+{
+  ip4_address_t addr;
+  bgp_evpn_df_t df;
+} bgp_evpn_es_member_t;
 
 /* Ethernet tag of a per-ES Ethernet A-D route (RFC 7432 section 8.2) */
 #define BGP_EVPN_MAX_ET 0xFFFFFFFF
@@ -1019,6 +1043,7 @@ typedef struct
   u8 esi[10];
   ip4_address_t originating_ip;
   ip4_address_t next_hop;
+  bgp_evpn_df_t df;
 } bgp_evpn_es_route_t;
 
 /* EVPN IP Prefix Route (Type 5, RFC 9136), interface-less model: the
@@ -1096,6 +1121,8 @@ typedef struct
   u32 vni;               /* VNI of that bridge domain (0 if none) */
   f64 df_hold_until;     /* DF election wait timer (RFC 7432 8.5: 3s) */
   u8 is_df;              /* this PE forwards BUM to the CE (read by workers) */
+  bgp_evpn_df_t df;      /* ours; the same on every attachment of the ESI */
+  u8 df_alg_used;        /* modulo when the members do not agree */
   ip4_address_t *members;   /* ES members incl. us, ascending */
   u8 *peer_tunnel;       /* by sw_if_index: tunnel to another ES member */
 } bgp_evpn_es_t;
@@ -1164,6 +1191,7 @@ typedef struct
   u8 encaps;             /* BGP_EVPN_ENCAP_* in its communities, 0: none */
   u8 mpls;               /* an MPLS label: the VNI is from the RTs */
   u8 esi_label_flags;    /* Type 1 per-ES: ESI Label flags (single-active) */
+  bgp_evpn_df_t df;      /* Type 4: DF Election community, 0 without one */
   u8 has_rmac;
   u8 rmac[6];            /* Types 2 and 5: router MAC extended community */
   u8 has_label2;         /* Type 2: a second label, the L3VNI (RFC 9135) */
@@ -1940,6 +1968,9 @@ clib_error_t *bgp_ctl_evpn_route_map_del (u8 *name);
 clib_error_t *bgp_ctl_evpn_import_policy (u8 any);
 clib_error_t *bgp_ctl_evpn_auto_rt (u8 import, u8 any_as, u8 export, u32 as);
 clib_error_t *bgp_ctl_evpn_limits (bgp_limits_t *limits);
+clib_error_t *bgp_ctl_evpn_es_df (u8 *esi, u8 alg, u16 pref);
+u8 *format_bgp_evpn_df_alg (u8 *s, va_list *args);
+uword unformat_bgp_evpn_df_alg (unformat_input_t *input, va_list *args);
 clib_error_t *bgp_ctl_evpn_es (u8 is_add, u8 *esi, u32 sw_if_index,
 			       u8 single_active);
 clib_error_t *bgp_ctl_evpn_mac_ip (u8 is_add, u8 *mac, ip4_address_t *ip,
@@ -2214,7 +2245,7 @@ void bgp_evpn_rib_resolve (bgp_evpn_rib_entry_t *e);
 void bgp_evpn_rib_resolve_all (void);
 int bgp_evpn_rib_es_vteps (const u8 *esi, u32 vni, bgp_evpn_nh_t **out,
 			   u8 *single_active);
-ip4_address_t *bgp_evpn_rib_es_members (const u8 *esi);
+bgp_evpn_es_member_t *bgp_evpn_rib_es_members (const u8 *esi);
 void bgp_evpn_rib_prefix_paths (u32 vni, const u8 *prefix, u8 ip_len, u8 len,
 				bgp_evpn_rib_entry_t ***out);
 void bgp_evpn_rib_mark_esi_macs (const u8 *esi);

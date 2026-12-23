@@ -105,6 +105,7 @@
  *   2.7.0  Graceful restart for IPv6 unicast: stale_ipv6 at the end of
  *          bgp_peer_stats_details; stale in bgp_route_details for IPv6.
  *          IPv6 Type 5 prefixes of our own: bgp_evpn_prefix_add_del_v2.
+ *          DF election algorithms: bgp_evpn_es_set_df, bgp_evpn_es_df_dump.
  */
 
 option version = "2.7.0";
@@ -928,6 +929,48 @@ define bgp_evpn_es_details
   bool df_wait;
   u32 n_members;
   vl_api_ip4_address_t members[n_members];
+};
+
+/* DF election algorithm (RFC 8584, RFC 9785) */
+enum bgp_evpn_df_algorithm : u8
+{
+  BGP_API_EVPN_DF_MODULO = 0,
+  BGP_API_EVPN_DF_HRW = 1,
+  BGP_API_EVPN_DF_HIGHEST_PREFERENCE = 2,
+  BGP_API_EVPN_DF_LOWEST_PREFERENCE = 3,
+};
+
+/** \brief The DF election of an Ethernet Segment (2.7.0), for all its
+    interfaces: add them first.
+    @param preference - for the preference algorithms; the default of the RFC
+			is 32767 */
+autoendian autoreply define bgp_evpn_es_set_df
+{
+  u32 client_index;
+  u32 context;
+  u8 esi[10];
+  vl_api_bgp_evpn_df_algorithm_t algorithm;
+  u16 preference;
+};
+
+/** \brief The DF election of each interface of an ES (2.7.0) */
+autoendian define bgp_evpn_es_df_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+/** \brief @param used - the algorithm of the election: modulo when the
+    members do not all advertise ours */
+define bgp_evpn_es_df_details
+{
+  u32 context;
+  u8 esi[10];
+  vl_api_interface_index_t sw_if_index;
+  vl_api_bgp_evpn_df_algorithm_t algorithm;
+  vl_api_bgp_evpn_df_algorithm_t used;
+  u16 preference;
+  bool is_df;
 };
 
 /* =========================================================================

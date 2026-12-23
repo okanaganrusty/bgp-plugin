@@ -363,6 +363,8 @@ bgp_evpn_rib_same_route (bgp_evpn_rib_entry_t *a, bgp_evpn_rib_entry_t *b)
 	 a->sticky == b->sticky && !memcmp (a->esi, b->esi, 10) &&
 	 a->label == b->label && a->has_label == b->has_label &&
 	 a->encaps == b->encaps && a->esi_label_flags == b->esi_label_flags &&
+	 a->df.alg == b->df.alg && a->df.caps == b->df.caps &&
+	 a->df.pref == b->df.pref &&
 	 a->has_rmac == b->has_rmac && !memcmp (a->rmac, b->rmac, 6) &&
 	 a->has_label2 == b->has_label2 && a->label2 == b->label2 &&
 	 a->gw.as_u32 == b->gw.as_u32 && vec_is_equal (a->rts, b->rts);
@@ -1071,12 +1073,12 @@ bgp_evpn_rib_es_vteps (const u8 *esi, u32 vni, bgp_evpn_nh_t **out,
 
 /* Other PEs attached to one of our local Ethernet Segments: originating IPs
  * of the imported Type 4 routes for the ESI. */
-ip4_address_t *
+bgp_evpn_es_member_t *
 bgp_evpn_rib_es_members (const u8 *esi)
 {
   bgp_evpn_rib_t *rib = &bgp_get_main ()->evpn_rib;
   bgp_evpn_rib_entry_t *e;
-  ip4_address_t *v = 0;
+  bgp_evpn_es_member_t *v = 0, *m;
   u32 i;
 
   for (i = bgp_evpn_rib_esi_chain (esi); i != ~0;
@@ -1085,7 +1087,17 @@ bgp_evpn_rib_es_members (const u8 *esi)
       e = pool_elt_at_index (rib->entries, i);
       if (e->key.route_type == BGP_EVPN_ETHERNET_SEGMENT &&
 	  e->vtep.as_u32 && bgp_evpn_rib_entry_imported (e))
-	bgp_evpn_ip4_add_unique (&v, &e->vtep);
+	{
+	  vec_foreach (m, v)
+	    if (m->addr.as_u32 == e->vtep.as_u32)
+	      break;
+	  if (m == vec_end (v))
+	    {
+	      vec_add2 (v, m, 1);
+	      m->addr = e->vtep;
+	      m->df = e->df;
+	    }
+	}
     }
   return v;
 }
@@ -1250,9 +1262,10 @@ BGP_CLI (bgp_show_evpn_rib_command, "show bgp l2vpn evpn rib",
 	  imported ? " imported" : "", e->stale ? " stale" : "", format_bgp_since, e->timestamp);
       else if (e->key.route_type == BGP_EVPN_ETHERNET_SEGMENT)
 	vlib_cli_output (
-	  vm, "  peer %-*U path-id %u type 4 rd %-21U esi %U orig %U%s%s age %U",
+	  vm, "  peer %-*U path-id %u type 4 rd %-21U esi %U orig %U df %U%s%s age %U",
 	  w, format_bgp_addr, &e->key.peer, e->key.path_id, format_bgp_evpn_rd,
 	  e->key.rd, format_bgp_esi, e->key.esi, format_ip4_address, &e->vtep,
+	  format_bgp_evpn_df_alg, (u32) e->df.alg,
 	  imported ? " imported" : "", e->stale ? " stale" : "", format_bgp_since, e->timestamp);
       else if (e->key.route_type == BGP_EVPN_IP_PREFIX)
 	vlib_cli_output (

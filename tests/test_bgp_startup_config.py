@@ -44,7 +44,8 @@ class TestBGPStartupConfig(VppTestCase):
         "vni", "5000", "{", "bd", "100", "announce", "}",
         "vni", "5001", "{", "bd", "101", "encap", "mpls", "label", "1001", "}",
         # loop0 does not exist at startup: pending until the test makes it
-        "es", ESI, "{", "interface", "loop0", "}",
+        "es", ESI, "{", "interface", "loop0", "df-algorithm",
+        "lowest-preference", "df-preference", "77", "}",
         # its BVI never comes
         "l3vni", "9000", "{", "bd", "102", "bvi", "loop77", "announce",
         "10.9.0.0/16", "announce", "2001:db8:9::/48", "announce", "::/0", "}",
@@ -272,6 +273,9 @@ class TestBGPStartupConfig(VppTestCase):
                                      self._status()), 10,
                    "ES entry not applied after loop0 appeared")
         self.assertIn(ESI, self.vapi.cli("show bgp l2vpn evpn es"))
+        self._wait(lambda: [(e.algorithm, e.preference) for e in
+                            self.vapi.bgp_evpn_es_df_dump()] == [(3, 77)], 10,
+                   "df-algorithm not applied after the ES")
 
 
 class TestBGPStartupConfigGate(VppTestCase):

@@ -62,6 +62,7 @@ BGP_ENDIAN_DECL (bgp_evpn_route_details);
 BGP_ENDIAN_DECL (bgp_family_details);
 BGP_ENDIAN_DECL (bgp_evpn_drop_event);
 BGP_ENDIAN_DECL (bgp_evpn_es_details);
+BGP_ENDIAN_DECL (bgp_evpn_es_df_details);
 BGP_ENDIAN_DECL (bgp_evpn_rib_details);
 BGP_ENDIAN_DECL (bgp_evpn_route_map_details);
 BGP_ENDIAN_DECL (bgp_evpn_vni_details);
@@ -958,6 +959,28 @@ BGP_API_DUMP (bgp_evpn_es_dump)
       for (u32 i = 0; i < n; i++)
 	clib_memcpy (rmp->members[i], &es->members[i], 4);
       BGP_SEND_END (reg, rmp, bgp_evpn_es_details);
+    }
+}
+
+BGP_API_HANDLER (bgp_evpn_es_set_df, BGP_EVPN_ES_SET_DF)
+{
+  return bgp_ctl_evpn_es_df (mp->esi, mp->algorithm, mp->preference);
+}
+
+BGP_API_DUMP (bgp_evpn_es_df_dump)
+{
+  bgp_evpn_es_t *es;
+
+  pool_foreach (es, bm->evpn_es)
+    {
+      BGP_API_DETAILS (bgp_evpn_es_df_details, BGP_EVPN_ES_DF_DETAILS, 0);
+      clib_memcpy (rmp->esi, es->esi, 10);
+      rmp->sw_if_index = es->sw_if_index;
+      rmp->algorithm = es->df.alg;
+      rmp->used = es->df_alg_used;
+      rmp->preference = es->df.pref;
+      rmp->is_df = es->is_df;
+      BGP_SEND_END (reg, rmp, bgp_evpn_es_df_details);
     }
 }
 

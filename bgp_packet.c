@@ -1861,6 +1861,17 @@ bgp_send_evpn_update_announce (bgp_session_t *session, bgp_evpn_route_t *route)
        * 6 bytes (RFC 7432 section 7.6). */
       offset = bgp_evpn_put_ec6 (buffer, offset, BGP_EVPN_SUB_ES_IMPORT,
 				 route->es.esi + 1);
+      /* Without the community we are a PE with the default algorithm */
+      if (route->es.df.alg != BGP_EVPN_DF_MODULO)
+	{
+	  bgp_evpn_df_t *df = &route->es.df;
+	  u16 pref = df->alg == BGP_EVPN_DF_HRW ? 0 : df->pref;
+	  u8 ec[8] = { BGP_EXT_COM_TYPE_EVPN, BGP_EVPN_SUB_DF_ELECTION,
+		       df->alg, df->caps >> 8, df->caps & 0xff, 0,
+		       pref >> 8, pref & 0xff };
+	  clib_memcpy (buffer + offset, ec, 8);
+	  offset += 8;
+	}
       break;
 
     case BGP_EVPN_ETHERNET_AUTO_DISCOVERY:
@@ -2385,7 +2396,8 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
   bgp_ext_community_t *recv_rts = NULL;
   u32 mobility_seq = 0;
   u8 sticky = 0;
-  u8 esi_label_flags = 0, have_rmac = 0, rmac[6] = { 0 };
+  u8 esi_label_flags = 0, have_rmac = 0, rmac[6] = { 0 }, n_df = 0;
+  bgp_evpn_df_t df = { 0 };
 
   /* PMSI Tunnel attribute (Type 3 VNI and flood VTEP). */
   u8 have_pmsi = 0;
@@ -2676,6 +2688,19 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 		  {
 		    have_rmac = 1;
 		    clib_memcpy (rmac, ec_p + 2, 6);
+		  }
+		else if (ec_p[0] == BGP_EXT_COM_TYPE_EVPN &&
+			 ec_p[1] == BGP_EVPN_SUB_DF_ELECTION)
+		  {
+		    /* Twice is as good as none (RFC 8584 2.2) */
+		    if (n_df++)
+		      clib_memset (&df, 0, sizeof (df));
+		    else
+		      df = (bgp_evpn_df_t){
+			.alg = ec_p[2] & 0x1f,
+			.caps = ec_p[3] << 8 | ec_p[4],
+			.pref = ec_p[6] << 8 | ec_p[7],
+		      };
 		  }
 		else if (ec_p[0] == BGP_EXT_COM_TYPE_EVPN &&
 			 ec_p[1] == BGP_EVPN_SUB_ES_IMPORT)
@@ -3043,6 +3068,7 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 	  {
 	    if (e->key.ip_len == 32)
 	      clib_memcpy (&e->vtep, e->key.ip, 4);
+	    e->df = df;
 	  }
 	else if (e->key.route_type == BGP_EVPN_IP_PREFIX)
 	  {

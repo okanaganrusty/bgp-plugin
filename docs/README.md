@@ -121,7 +121,7 @@ a base configuration, then examples of route targets and policies.
   router-id are applied to the stored routes, with no session reset.
 - ESI multihoming:
   - aliasing (per MAC) and mass withdraw for remote segments;
-  - DF election (modulo), a BUM filter with local bias, and MAC sync for
+  - DF election (modulo, HRW, preference), a BUM filter with local bias, and MAC sync for
     local segments.
 - Auto route targets (`AS:VNI`), route-maps, and the VXLAN encapsulation
   community.
@@ -715,6 +715,7 @@ bgp {
     vni 5001 { bd 101 originator loop0 encap mpls label 1001 }  # EVPN over MPLS
     l3vni 9000 { bd 500 bvi loop1 announce 10.9.0.0/16 }        # Type 5
     es 00:11:22:33:44:55:66:77:88:99 { interface GigabitEthernet0/8/0 }
+                                #   [df-algorithm hrw]
   }
 
   ebgp-requires-policy on       # the default (RFC 8212)
@@ -1375,8 +1376,14 @@ CE's PEs:
 ```
 vpp# set interface l2 bridge GigabitEthernet0/8/0.100 100
 vpp# bgp l2vpn evpn es 00:11:22:33:44:55:66:77:88:99 interface GigabitEthernet0/8/0.100 [single-active]
+vpp# bgp l2vpn evpn es 00:11:22:33:44:55:66:77:88:99 df-algorithm highest-preference df-preference 40000
 vpp# show bgp l2vpn evpn es
 ```
+
+The second command is optional. `df-algorithm` is for the whole segment, not
+one interface: `modulo` (the default), `hrw`, `highest-preference` or
+`lowest-preference` (`df-preference`, 32767 by default). Give every PE of the
+segment the same one, else they all use modulo.
 
 This PE then:
 - advertises Type 4 and Type 1 routes for the segment;
@@ -2402,7 +2409,7 @@ The reason is logged and returned by `bgp_get_last_error`.
 | RPKI, BMP | `bgp_rpki_cache_add_del` / `_dump`, `bgp_rpki_roa_add_del` / `_dump` (IPv4), `bgp_rpki_roa6_add_del` / `_dump`, `bgp_rpki_vrp6_dump`, `bgp_rpki_validate6` (IPv6), `bgp_rpki_set_reject_invalid`, `bgp_bmp_station_add_del` / `_dump` |
 | EVPN VNIs | `bgp_evpn_vni_add_del` (originator; route-map keep / set / clear; encapsulation keep / VXLAN / MPLS, label), `bgp_evpn_l3vni_add_del`, `bgp_evpn_vni_dump` (with encapsulation, label, route and drop counts) |
 | EVPN policy | `bgp_evpn_route_map_rt_add_del` (AS2 / AS4 / IPv4 / wildcard RTs, import / export / both), `bgp_evpn_route_map_del`, `bgp_evpn_route_map_dump`, `bgp_evpn_set_import_policy`, `bgp_evpn_set_auto_rt`, `bgp_evpn_set_limits`, `bgp_evpn_set_dup_mac_detection`, `bgp_evpn_get_dup_mac_detection`, `bgp_evpn_dup_mac_dump`, `bgp_evpn_dup_mac_clear` |
-| Multihoming | `bgp_evpn_es_add_del`, `bgp_evpn_es_dump` (DF state, members) |
+| Multihoming | `bgp_evpn_es_add_del`, `bgp_evpn_es_dump` (DF state, members), `bgp_evpn_es_set_df`, `bgp_evpn_es_df_dump` (DF algorithm) |
 | Our EVPN routes | `bgp_evpn_mac_ip_add_del`, `bgp_evpn_imet_add_del`, `bgp_evpn_prefix_add_del`, `bgp_evpn_prefix_add_del_v2` (IPv4 or IPv6, 2.7.0), `bgp_evpn_announce_bd` |
 | Routes (2.1.0) | `bgp_route_dump`: IPv4 and IPv6 paths with their attributes and state, by prefix, covered address and peer; or what a peer has from us, or sent before the filters |
 | EVPN routes | `bgp_evpn_route_dump`: paths by VNI, bridge domain, type, MAC, IP, prefix, RD, route target, peer; received, ours or both. `bgp_evpn_rib_dump`: every received route |
@@ -2505,6 +2512,7 @@ through the dumps and the CLI.
 | `bgp l2vpn evpn vni <vni> arp-suppress on\|off` | ARP/ND suppression from Type 2 MAC/IP routes |
 | `bgp l2vpn evpn l3vni <vni> bd <bd> bvi <if> [del]` | L3VNI for Type 5 routes |
 | `bgp l2vpn evpn es <esi> interface <if> [single-active] [del]` | Local Ethernet Segment |
+| `bgp l2vpn evpn es <esi> df-algorithm modulo\|hrw\|highest-preference\|lowest-preference [df-preference <n>]` | Its DF election |
 | `bgp l2vpn evpn auto-rt enable\|disable [import [any-as]] [export] [as <asn>]` | Auto route targets (import on by default; `any-as` matches `<any AS>:<VNI>`) |
 | `bgp l2vpn evpn route-map <name> route-target <rt> [import\|export\|both] [del]` | EVPN route targets for VNIs that reference the route-map (`*:<n>` = any AS, import only) |
 | `bgp l2vpn evpn route-map <name> del` | Delete a route-map |
@@ -3389,7 +3397,15 @@ vpp# show bgp l2vpn evpn es
 - **DF election** (RFC 7432 8.5 service carving, by VNI as in RFC 8365 8.2):
   the members are this PE plus the originators of imported Type 4 routes
   for the ESI, in ascending address order. The DF is `members[VNI mod N]`,
-  elected after a 3 s wait from configuration.
+  elected after a 3 s wait from configuration. Other algorithms, sent in the DF
+  Election extended community:
+  - HRW (RFC 8584 3.2), with the VNI as the Ethernet Tag;
+  - highest or lowest preference (RFC 9785). On a tie the PE with Don't
+    Preempt, then the lowest address. We never set Don't Preempt ourselves: a
+    PE that comes back takes its VNIs back.
+
+  A member without the community, with another algorithm, or with the AC-DF
+  capability makes it modulo for all (RFC 8584 2.2).
 - **BUM filter:** the `bgp-evpn-es-filter` node runs on the interface-output
   arc of each attachment. It acts on broadcast, multicast and unknown
   unicast that arrived on a BGP tunnel:
@@ -3443,8 +3459,8 @@ vpp# bgp evpn announce prefix 192.168.60.0/24 l3vni 9000
 - **MPLS:** local Ethernet Segments (ESI labels), labels per MAC or per
   (VNI, Ethernet Tag), and learning LSPs by BGP.
 - **Per-flow aliasing:** VPP's L2 FIB has no ECMP, so aliasing is per MAC.
-- **DF algorithms:** only modulo. HRW and preference-based DF (RFC 8584)
-  are not supported, nor AC-influenced DF.
+- **DF election:** AC-influenced DF (RFC 8584 4), and Don't Preempt for our
+  own preference (RFC 9785 4.3).
 - **ESI on the ES-Import RT:** ESI types are not validated. The RT always
   uses ESI bytes 1-6.
 - **Type 5 overlay indexes:** gateway-IP and ESI overlay indexes are not

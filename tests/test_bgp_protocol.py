@@ -17,6 +17,8 @@ Covered:
 
 import ipaddress
 import os
+import struct
+import zlib
 import re
 import sys
 import time
@@ -375,6 +377,106 @@ class TestBGPProtocol(SpeakerTopology, VppTestCase):
 
         self.route("del", **t4)
         self.wait_for(lambda: es().is_df, msg="DF not regained")
+
+    def test_12b_df_algorithms(self):
+        """HRW (RFC 8584) and preference-based (RFC 9785) DF election; modulo
+        when the members do not all advertise the same."""
+        cli = self.vapi.cli
+        port = self.vapi.create_loopback().sw_if_index
+        name = [i.interface_name for i in self.vapi.sw_interface_dump()
+                if i.sw_if_index == port][0]
+        cli(f"set interface l2 bridge {name} {BD_A}")
+        cli(f"set interface state {name} up")
+        es = f"bgp l2vpn evpn es {ESI_LOCAL_CLI}"
+        cli(f"{es} interface {name}")
+        self.addCleanup(cli, f"{es} interface {name} del")
+
+        def df():
+            return [e for e in self.vapi.bgp_evpn_es_df_dump()
+                    if e.sw_if_index == port][0]
+
+        def expect(is_df, used, msg):
+            self.wait_for(lambda: (df().is_df, df().used) == (is_df, used), 10,
+                          msg=f"{msg}: want DF {is_df}, algorithm {used}")
+
+        def peer(addr, *comms):
+            r = dict(type=4, vtep=addr, esi=ESI_LOCAL, rd=f"{addr}:0",
+                     df=[list(c) for c in comms])
+            self.route("add", **r)
+            return r
+
+        def ours(alg, pref=None):
+            cli(f"{es} df-algorithm {alg}" +
+                (f" df-preference {pref}" if pref is not None else ""))
+        expect(True, 0, "alone")
+        us = str([e for e in self.vapi.bgp_evpn_es_dump()
+                  if e.sw_if_index == port][0].members[0])
+        low, high = "0.9.9.9", "223.9.9.9"
+        self.assertEqual(VNI_A % 2, 0)
+
+        # Highest preference
+        ours("highest-preference", 40000)
+        self.wait_for(lambda: [r for r in self.rx_routes(type=4, esi=ESI_LOCAL)
+                               if r["df"] == [2, 0, 40000]],
+                      msg="no DF Election community in our Type 4")
+        expect(True, 2, "alone, preference")
+        r = peer(low)
+        self.addCleanup(self.route, "del", **r)
+        expect(False, 0, "the peer has no community: modulo")
+        self.assertIn("(the members do not agree)", cli("show bgp l2vpn evpn es"))
+        peer(low, (2, 0, 30000))
+        expect(True, 2, "we have the higher preference")
+        peer(low, (2, 0, 50000))
+        expect(False, 2, "the peer has the higher one")
+        peer(low, (2, 0, 40000))
+        expect(False, 2, "equal: the lower address")
+        peer(low, (2, 0, 30000), (2, 0, 30000))
+        expect(False, 0, "the community twice is none")
+        peer(low, (2, 0x4000, 30000))
+        expect(False, 0, "the peer wants AC-DF")
+        peer(low, (3, 0, 50000))
+        expect(False, 0, "lowest and highest do not mix")
+        ours("lowest-preference", 40000)
+        expect(True, 3, "lowest preference")
+        self.route("del", **r)
+
+        # Don't Preempt comes before the address
+        r = peer(high, (3, 0, 40000))
+        self.addCleanup(self.route, "del", **r)
+        expect(True, 3, "equal: our address is lower")
+        peer(high, (3, 0x8000, 40000))
+        expect(False, 3, "the peer has Don't Preempt")
+        self.route("del", **r)
+
+        # HRW
+        def weight(addr):
+            d = zlib.crc32(struct.pack("!I", VNI_A) +
+                           bytes.fromhex(ESI_LOCAL)) & 0x7fffffff
+            x = 1103515245 * int(ipaddress.IPv4Address(addr)) + 12345
+            return (1103515245 * ((x ^ d) & 0xffffffff) + 12345) % 2**31
+        ours("hrw")
+        expect(True, 1, "alone, HRW")
+        seen = []
+        # Four addresses that lose to ours, four that win
+        cand = [f"{i}.9.{i}.7" for i in range(11, 220)]
+        for addr in ([a for a in cand if weight(us) > weight(a)][:4] +
+                     [a for a in cand if weight(us) < weight(a)][:4]):
+            want = weight(us) > weight(addr)
+            seen.append(want)
+            r = peer(addr, (1, 0, 0))
+            self.addCleanup(self.route, "del", **r)
+            self.wait_for(lambda: len([e for e in self.vapi.bgp_evpn_es_dump()
+                                       if e.sw_if_index == port][0].members) == 2,
+                          msg="peer not a member")
+            expect(want, 1, f"HRW against {addr}")
+            self.route("del", **r)
+            self.wait_for(lambda: len([e for e in self.vapi.bgp_evpn_es_dump()
+                                       if e.sw_if_index == port][0].members) == 1,
+                          msg="peer still a member")
+        self.assertEqual(seen, [True] * 4 + [False] * 4)
+        ours("modulo")
+        self.wait_for(lambda: [r for r in self.rx_routes(type=4, esi=ESI_LOCAL)
+                               if r["df"] is None], msg="community not removed")
 
     # ---- Type 5 ------------------------------------------------------------------------
     def test_13_type5_ecmp(self):

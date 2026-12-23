@@ -308,6 +308,13 @@ class TestBGPApi(VppTestCase):
         self.assertEqual((e.bd_id, e.vni), (100, 5100))
         self.assertEqual([str(m) for m in e.members], ["10.99.99.1"])
 
+        self.vapi.bgp_evpn_es_set_df(esi=ESI, algorithm=2, preference=100)
+        d = [e for e in self.vapi.bgp_evpn_es_df_dump() if e.sw_if_index == port][0]
+        self.assertEqual((bytes(d.esi), d.algorithm, d.used, d.preference, d.is_df),
+                         (ESI, 2, 2, 100, True))
+        self._expect_error(self.vapi.bgp_evpn_es_set_df, "no such ES",
+                           esi=bytes(9) + b"\x01", algorithm=1, preference=0)
+
         self._expect_error(self.vapi.bgp_evpn_es_add_del, "ESI 0",
                            is_add=1, esi=bytes(10), sw_if_index=port)
         self.vapi.bgp_evpn_es_add_del(is_add=0, esi=ESI, sw_if_index=port)
@@ -784,7 +791,7 @@ class TestBGPApi(VppTestCase):
         "bgp l2vpn evpn l3vni": "bgp_evpn_l3vni_add_del",
         "bgp l2vpn evpn auto-rt": "bgp_evpn_set_auto_rt",
         "bgp l2vpn evpn announce": "bgp_evpn_announce_bd",
-        "bgp l2vpn evpn es": "bgp_evpn_es_add_del",
+        "bgp l2vpn evpn es": "bgp_evpn_es_add_del bgp_evpn_es_set_df",
         "bgp l2vpn evpn limits": "bgp_set_limits", "bgp limits": "bgp_set_limits",
         "bgp l2vpn evpn dup-mac-detection": "bgp_evpn_set_dup_mac_detection",
         "bgp evpn announce prefix": "bgp_evpn_prefix_add_del_v2",
@@ -829,7 +836,7 @@ class TestBGPApi(VppTestCase):
         "show bgp l2vpn evpn dataplane":
             "bgp_evpn_tunnel_dump bgp_evpn_mac_dump bgp_evpn_fib_prefix_dump "
             "bgp_evpn_dataplane_summary",
-        "show bgp l2vpn evpn es": "bgp_evpn_es_dump",
+        "show bgp l2vpn evpn es": "bgp_evpn_es_dump bgp_evpn_es_df_dump",
         "show bgp l2vpn evpn route-map": "bgp_evpn_route_map_dump",
         "show bgp l2vpn evpn auto-rt": "bgp_get_config",
         "show bgp ipv4-unicast table": "bgp_ipv4_table_dump",

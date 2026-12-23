@@ -550,7 +550,8 @@ bgp_cfg_evpn (unformat_input_t *in, u8 ***es_lines)
       else if (unformat (in, "es %U %U", unformat_bgp_esi, esi,
 			 unformat_vlib_cli_sub_input, &sub))
 	{
-	  u8 *intf = 0, sa = 0;
+	  u8 *intf = 0, sa = 0, alg = 0;
+	  u32 pref = BGP_EVPN_DF_DEFAULT_PREF;
 	  while (unformat_check_input (&sub) != UNFORMAT_END_OF_INPUT)
 	    {
 	      if (unformat (&sub, "interface %v", &intf))
@@ -559,6 +560,12 @@ bgp_cfg_evpn (unformat_input_t *in, u8 ***es_lines)
 		sa = 1;
 	      else if (unformat (&sub, "all-active"))
 		sa = 0;
+	      else if (unformat (&sub, "df-algorithm %U",
+				 unformat_bgp_evpn_df_alg, &alg))
+		;
+	      else if (unformat (&sub, "df-preference %u", &pref) &&
+		       pref <= 65535)
+		;
 	      else
 		return clib_error_return (0, "bgp evpn es: unknown '%U'",
 					  format_unformat_error, &sub);
@@ -570,6 +577,12 @@ bgp_cfg_evpn (unformat_input_t *in, u8 ***es_lines)
 	  vec_add1 (*es_lines, format (0, "bgp l2vpn evpn es %U interface %v%s",
 				       format_bgp_esi, esi, intf,
 				       sa ? " single-active" : ""));
+	  if (alg)
+	    vec_add1 (*es_lines,
+		      format (0, "bgp l2vpn evpn es %U df-algorithm %U "
+			      "df-preference %u",
+			      format_bgp_esi, esi, format_bgp_evpn_df_alg,
+			      (u32) alg, pref));
 	  vec_free (intf);
 	}
       else

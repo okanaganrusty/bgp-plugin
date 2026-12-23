@@ -207,7 +207,8 @@ def mac_bytes(vni, i):
 
 def decode_ext_communities(v):
     out = {"rts": [], "encap": None, "mobility_seq": None, "sticky": False,
-           "esi_label_flags": None, "rmac": None, "es_import": None}
+           "esi_label_flags": None, "rmac": None, "es_import": None,
+           "df": None}
     for i in range(0, len(v) - 7, 8):
         e = v[i:i + 8]
         t, st = e[0], e[1]
@@ -228,6 +229,9 @@ def decode_ext_communities(v):
             out["es_import"] = mac_s(e[2:8])
         elif t == 0x06 and st == 0x03:
             out["rmac"] = mac_s(e[2:8])
+        elif t == 0x06 and st == 0x06:
+            alg, caps, _, pref = struct.unpack("!BHBH", e[2:8])
+            out["df"] = [alg, caps, pref]
     return out
 
 
@@ -793,7 +797,7 @@ class Speaker:
 
     def attrs_bytes(self, at):
         """at = (nexthop, rts, seq, sticky, esi_label_flags, rmac, es_import,
-        pmsi[, as_path, local_pref[, encap]]) -> path attributes (without
+        pmsi[, as_path, local_pref[, encap[, df]]]) -> path attributes (without
         MP_REACH)."""
         nh, rts, seq, sticky, esi_label, rmac, es_import, pmsi = at[:8]
         as_path, local_pref = (at[8], at[9]) if len(at) > 8 else (None, None)
@@ -810,6 +814,8 @@ class Speaker:
             ext += bytes([0x06, 0x03]) + mac_b(rmac)
         if es_import:
             ext += bytes([0x06, 0x02]) + bytes.fromhex(es_import)
+        for alg, caps, pref in at[11] if len(at) > 11 else ():
+            ext += struct.pack("!BBBHBH", 0x06, 0x06, alg, caps, 0, pref)
         out = self.path_attrs(as_path, local_pref) + attr(0xC0, 16, ext)
         if pmsi:
             label, tid = pmsi
@@ -1037,7 +1043,9 @@ class Speaker:
                                               tuple(path) if path is not None else None,
                                               c.get("local_pref"),
                                               c.get("encap", "vxlan" if mpls is None
-                                                    else "mpls"))
+                                                    else "mpls"),
+                                              # DF Election communities
+                                              tuple(map(tuple, c.get("df", ()))))
 
     # -- commands -----------------------------------------------------------
     def cmd_route(self, c):

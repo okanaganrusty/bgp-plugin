@@ -13,7 +13,9 @@
  *   - elects the Designated Forwarder per VNI: the ES members (us plus the
  *     originators of imported Type 4 routes for the ESI) in ascending
  *     address order, DF = member[VNI mod N], after a 3 second wait from
- *     configuration (RFC 7432 8.5 service carving, VNI as RFC 8365 8.2);
+ *     configuration (RFC 7432 8.5 service carving, VNI as RFC 8365 8.2).
+ *     When every member advertises the same other algorithm: HRW (RFC 8584 3)
+ *     or the highest / lowest preference (RFC 9785);
  *   - filters traffic from the overlay to the CE in the bgp-evpn-es-filter
  *     node (interface-output arc, enabled only on ES attachments). For BUM
  *     (broadcast, multicast and unknown unicast) arriving on a BGP tunnel:
@@ -202,26 +204,126 @@ bgp_evpn_es_compute_peer_tunnels (bgp_evpn_es_t *es)
     }
 }
 
+static const char *bgp_evpn_df_algs[] = { "modulo", "hrw",
+					  "highest-preference",
+					  "lowest-preference" };
+
+u8 *
+format_bgp_evpn_df_alg (u8 *s, va_list *args)
+{
+  u32 a = va_arg (*args, u32);
+  return a < ARRAY_LEN (bgp_evpn_df_algs) ?
+	   format (s, "%s", bgp_evpn_df_algs[a]) :
+	   format (s, "algorithm-%u", a);
+}
+
+uword
+unformat_bgp_evpn_df_alg (unformat_input_t *input, va_list *args)
+{
+  u8 *alg = va_arg (*args, u8 *);
+  for (int i = 0; i < ARRAY_LEN (bgp_evpn_df_algs); i++)
+    if (unformat (input, bgp_evpn_df_algs[i]))
+      {
+	*alg = i;
+	return 1;
+      }
+  return 0;
+}
+
+/* RFC 8584 3.2: the CRC-32 of the Ethernet Tag and the ESI, 31 bits */
+static u32
+bgp_evpn_df_digest (u32 vni, const u8 *esi)
+{
+  u8 b[14] = { vni >> 24, vni >> 16, vni >> 8, vni };
+  u32 crc = ~0;
+
+  clib_memcpy (b + 4, esi, 10);
+  for (int i = 0; i < 14; i++)
+    {
+      crc ^= b[i];
+      for (int k = 0; k < 8; k++)
+	crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320 : 0);
+    }
+  return ~crc & 0x7fffffff;
+}
+
+static u32
+bgp_evpn_df_hrw_weight (u32 digest, ip4_address_t *a)
+{
+  u32 x = 1103515245 * clib_net_to_host_u32 (a->as_u32) + 12345;
+  return (1103515245 * (x ^ digest) + 12345) & 0x7fffffff;
+}
+
+/* The DF of a VNI among the members, which are in ascending address order: on
+ * a tie the first one stays. */
+static bgp_evpn_es_member_t *
+bgp_evpn_df_choose (bgp_evpn_es_t *es, bgp_evpn_es_member_t *members)
+{
+  bgp_evpn_es_member_t *m, *best = members;
+  u32 digest = bgp_evpn_df_digest (es->vni, es->esi);
+
+  if (es->df_alg_used == BGP_EVPN_DF_MODULO)
+    return members + es->vni % vec_len (members);
+  vec_foreach (m, members)
+    {
+      i32 better;
+      if (es->df_alg_used == BGP_EVPN_DF_HRW)
+	better = (i32) bgp_evpn_df_hrw_weight (digest, &m->addr) -
+		 (i32) bgp_evpn_df_hrw_weight (digest, &best->addr);
+      else
+	{
+	  better = (i32) m->df.pref - best->df.pref;
+	  if (es->df_alg_used == BGP_EVPN_DF_LOWEST_PREF)
+	    better = -better;
+	  /* RFC 9785 4.1: then the one with Don't Preempt */
+	  if (!better)
+	    better = !!(m->df.caps & BGP_EVPN_DF_CAP_DP) -
+		     !!(best->df.caps & BGP_EVPN_DF_CAP_DP);
+	}
+      if (better > 0)
+	best = m;
+    }
+  return best;
+}
+
 /* DF election for one attachment. Caller holds the worker barrier. */
 static void
 bgp_evpn_es_elect (bgp_evpn_es_t *es, f64 now)
 {
   bgp_main_t *bm = bgp_get_main ();
-  ip4_address_t self, *m;
-  u8 was = es->is_df, have_self = 0;
+  bgp_evpn_es_member_t *members, *m;
+  ip4_address_t self;
+  u8 was = es->is_df;
+  u32 n;
 
   bgp_evpn_es_self (es, &self);
-  vec_free (es->members);
-  es->members = bgp_evpn_rib_es_members (es->esi);
-  vec_foreach (m, es->members)
-    have_self |= m->as_u32 == self.as_u32;
-  if (!have_self)
-    vec_add1 (es->members, self);
-  vec_sort_with_function (es->members, bgp_evpn_es_ip4_cmp);
+  members = bgp_evpn_rib_es_members (es->esi);
+  vec_foreach (m, members)
+    if (m->addr.as_u32 == self.as_u32)
+      break;
+  if (m == vec_end (members))
+    {
+      vec_add2 (members, m, 1);
+      m->addr = self;
+    }
+  m->df = es->df;
+  /* addr is the first field */
+  vec_sort_with_function (members, bgp_evpn_es_ip4_cmp);
 
-  u32 n = vec_len (es->members);
-  es->is_df = now >= es->df_hold_until && es->vni && n &&
-	      es->members[es->vni % n].as_u32 == self.as_u32;
+  /* All must have the same algorithm, and AC-DF too, which we don't have: else
+   * the default one (RFC 8584 2.2, RFC 9785 4.1) */
+  es->df_alg_used = es->df.alg;
+  vec_reset_length (es->members);
+  vec_foreach (m, members)
+    {
+      vec_add1 (es->members, m->addr);
+      if (m->df.alg != es->df.alg || (m->df.caps & BGP_EVPN_DF_CAP_AC_DF))
+	es->df_alg_used = BGP_EVPN_DF_MODULO;
+    }
+  n = vec_len (members);
+  es->is_df = now >= es->df_hold_until && es->vni &&
+	      bgp_evpn_df_choose (es, members)->addr.as_u32 == self.as_u32;
+  vec_free (members);
 
   bgp_evpn_es_compute_peer_tunnels (es);
 
@@ -299,7 +401,9 @@ static int
 bgp_evpn_es_same_attrs (bgp_evpn_route_t *a, bgp_evpn_route_t *b)
 {
   if (a->route_type == BGP_EVPN_ETHERNET_SEGMENT)
-    return a->es.next_hop.as_u32 == b->es.next_hop.as_u32;
+    return a->es.next_hop.as_u32 == b->es.next_hop.as_u32 &&
+	   a->es.df.alg == b->es.df.alg && a->es.df.caps == b->es.df.caps &&
+	   a->es.df.pref == b->es.df.pref;
   return a->ad.next_hop.as_u32 == b->ad.next_hop.as_u32 &&
 	 a->ad.vni == b->ad.vni &&
 	 a->ad.single_active == b->ad.single_active &&
@@ -344,6 +448,7 @@ bgp_evpn_es_refresh_local_routes (void)
 	  clib_memcpy (r->es.esi, es->esi, 10);
 	  r->es.originating_ip = self;
 	  r->es.next_hop = self;
+	  r->es.df = es->df;
 
 	  /* Type 1 per-ES: tag MAX-ET, RTs of all VNIs on the ES */
 	  vec_add2 (fresh, r, 1);
@@ -503,7 +608,12 @@ bgp_ctl_evpn_es (u8 is_add, u8 *esi, u32 sw_if_index, u8 single_active)
 	}
       if (!es)
 	{
+	  bgp_evpn_es_t *same = bgp_evpn_es_find_by_esi (esi);
+	  bgp_evpn_df_t df = { .pref = BGP_EVPN_DF_DEFAULT_PREF };
+	  if (same)
+	    df = same->df;
 	  pool_get_zero (bm->evpn_es, es);
+	  es->df = df;
 	  clib_memcpy (es->esi, esi, 10);
 	  es->sw_if_index = sw_if_index;
 	  es->bd_index = ~0;
@@ -528,14 +638,43 @@ bgp_ctl_evpn_es (u8 is_add, u8 *esi, u32 sw_if_index, u8 single_active)
   return 0;
 }
 
+/* The DF election of an ES, for all its interfaces: bgp l2vpn evpn es <esi>
+ * df-algorithm <alg> [df-preference <n>] */
+clib_error_t *
+bgp_ctl_evpn_es_df (u8 *esi, u8 alg, u16 pref)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_evpn_es_t *es;
+  f64 now = vlib_time_now (vlib_get_main ());
+
+  if (alg > BGP_EVPN_DF_LOWEST_PREF)
+    return clib_error_return (0, "unknown DF algorithm %u", alg);
+  if (!bgp_evpn_es_find_by_esi (esi))
+    return clib_error_return (0, "no such ES");
+  bgp_main_thread_lock ();
+  pool_foreach (es, bm->evpn_es)
+    if (!memcmp (es->esi, esi, 10))
+      {
+	es->df.alg = alg;
+	es->df.pref = pref;
+	bgp_evpn_es_elect (es, now);
+      }
+  bgp_evpn_es_refresh_local_routes ();
+  bgp_main_thread_unlock ();
+  return 0;
+}
+
 /* bgp l2vpn evpn es <esi> interface <if> [single-active] [del] */
 BGP_CLI (bgp_evpn_es_command, "bgp l2vpn evpn es",
 	 "bgp l2vpn evpn es <esi xx:..:xx> interface <if> "
-	 "[single-active|all-active] [del]")
+	 "[single-active|all-active] [del] | <esi> df-algorithm "
+	 "modulo|hrw|highest-preference|lowest-preference "
+	 "[df-preference <0-65535>]")
 {
   vnet_main_t *vnm = vnet_get_main ();
   u8 esi[10], have_esi = 0, single_active = 0, is_del = 0;
-  u32 sw_if_index = ~0;
+  u8 have_alg = 0, alg = 0;
+  u32 sw_if_index = ~0, pref = BGP_EVPN_DF_DEFAULT_PREF;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -550,10 +689,20 @@ BGP_CLI (bgp_evpn_es_command, "bgp l2vpn evpn es",
 	single_active = 0;
       else if (unformat (input, "del"))
 	is_del = 1;
+      else if (unformat (input, "df-algorithm %U", unformat_bgp_evpn_df_alg,
+			 &alg))
+	have_alg = 1;
+      else if (unformat (input, "df-preference %u", &pref) && pref <= 65535)
+	;
       else
 	return bgp_cli_unknown (input);
     }
 
+  if (have_alg && have_esi && sw_if_index == ~0 && !is_del && !single_active)
+    return bgp_ctl_evpn_es_df (esi, alg, pref);
+  if (have_alg)
+    return clib_error_return (0, "df-algorithm is for the whole ES: give it "
+				 "without an interface");
   if (!have_esi || sw_if_index == ~0)
     return clib_error_return (0, "usage: bgp l2vpn evpn es <esi> interface "
 				 "<if> [single-active] [del]");
@@ -574,12 +723,16 @@ BGP_CLI (bgp_show_evpn_es_command, "show bgp l2vpn evpn es", "show bgp l2vpn evp
       u8 *ms = 0;
       vec_foreach (m, es->members)
 	ms = format (ms, " %U", format_ip4_address, m);
-      vlib_cli_output (vm, "  ES %U interface %U VNI %u %s %s%s members:%v",
+      vlib_cli_output (vm, "  ES %U interface %U VNI %u %s %s%s df %U%s "
+		       "members:%v",
 		       format_bgp_esi, es->esi, format_vnet_sw_if_index_name,
 		       vnet_get_main (), es->sw_if_index, es->vni,
 		       es->single_active ? "single-active" : "all-active",
 		       es->is_df ? "DF" : "non-DF",
-		       es->df_hold_until ? " (DF wait)" : "", ms);
+		       es->df_hold_until ? " (DF wait)" : "",
+		       format_bgp_evpn_df_alg, (u32) es->df_alg_used,
+		       es->df_alg_used != es->df.alg ?
+			 " (the members do not agree)" : "", ms);
       vec_free (ms);
     }
   return 0;
