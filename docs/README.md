@@ -1528,7 +1528,8 @@ used again.
 **Attributes.** COMMUNITIES, LARGE_COMMUNITY, ATOMIC_AGGREGATE, AGGREGATOR
 and unknown optional transitive attributes are passed on (the latter with
 the Partial bit); unknown optional non-transitive attributes are dropped.
-NO_ADVERTISE keeps a route here; NO_EXPORT keeps it inside the AS. Errors are
+NO_ADVERTISE keeps a route here; NO_EXPORT keeps it inside the AS or
+confederation, NO_EXPORT_SUBCONFED inside the member AS. Errors are
 handled per RFC 7606: a malformed attribute withdraws the UPDATE's routes and
 keeps the session (treat-as-withdraw), a duplicate attribute is discarded,
 and an unrecognized well-known attribute resets the session (3/2). A known

@@ -197,7 +197,7 @@ bgp_rib6_may_advertise (bgp_session_t *to, bgp_rib6_path_t *p)
     return 1;
   if (p->wk & BGP_WK_NO_ADVERTISE)
     return 0;
-  if ((p->wk & BGP_WK_NO_EXPORT) && !bgp_session_is_ibgp (to))
+  if (bgp_wk_no_export (p->wk, to))
     return 0;
   if (to->session_index == p->session_index)
     return 0;

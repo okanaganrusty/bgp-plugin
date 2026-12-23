@@ -76,10 +76,11 @@
 #define BGP_COMM_NO_EXPORT 0xFFFFFF01
 #define BGP_COMM_NO_ADVERTISE 0xFFFFFF02
 #define BGP_COMM_NO_EXPORT_SUBCONFED 0xFFFFFF03
-#define BGP_WK_NO_EXPORT 1    /* not to eBGP peers */
+#define BGP_WK_NO_EXPORT 1    /* not out of the AS or confederation */
 #define BGP_WK_NO_ADVERTISE 2 /* to no peer */
 #define BGP_WK_LLGR_STALE 4   /* RFC 9494: least preferred, LLGR peers only */
 #define BGP_WK_NO_LLGR 8      /* RFC 9494: not kept as long-lived stale */
+#define BGP_WK_NO_EXPORT_SUBCONFED 16 /* nor to another member AS */
 #define BGP_COMM_LLGR_STALE 0xFFFF0006
 #define BGP_COMM_NO_LLGR 0xFFFF0007
 /* Attributes passed on with a route, at most this many bytes of them */
@@ -2581,6 +2582,17 @@ bgp_session_is_confed (bgp_session_t *s)
   bgp_main_t *bm = bgp_get_main ();
   return bm->confed_id && s->remote_as != s->local_as &&
 	 vec_search (bm->confed_peers, s->remote_as) != ~0;
+}
+
+/* Do the well-known communities keep a route from this session? NO_EXPORT:
+ * not out of the AS, or the confederation (RFC 1997, RFC 5065 5) */
+static inline int
+bgp_wk_no_export (u8 wk, bgp_session_t *to)
+{
+  if (bgp_session_is_ibgp (to))
+    return 0;
+  return (wk & BGP_WK_NO_EXPORT_SUBCONFED) ||
+	 ((wk & BGP_WK_NO_EXPORT) && !bgp_session_is_confed (to));
 }
 
 /* The AS a peer uses: its own local-as, else the global one (0 in the

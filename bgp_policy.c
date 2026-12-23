@@ -140,8 +140,10 @@ bgp_communities_wk (u32 *comms)
     switch (*c)
       {
       case BGP_COMM_NO_EXPORT:
-      case BGP_COMM_NO_EXPORT_SUBCONFED:
 	wk |= BGP_WK_NO_EXPORT;
+	break;
+      case BGP_COMM_NO_EXPORT_SUBCONFED:
+	wk |= BGP_WK_NO_EXPORT_SUBCONFED;
 	break;
       case BGP_COMM_NO_ADVERTISE:
 	wk |= BGP_WK_NO_ADVERTISE;

@@ -798,7 +798,7 @@ bgp_rib_may_advertise (bgp_session_t *to, u32 from_session_index, u8 from_ibgp,
   /* RFC 9494 4.3: long-lived stale routes to LLGR speakers only */
   if ((wk & BGP_WK_LLGR_STALE) && !to->peer_llgr)
     return 0;
-  if ((wk & BGP_WK_NO_EXPORT) && !bgp_session_is_ibgp (to))
+  if (bgp_wk_no_export (wk, to))
     return 0;
   if (to->session_index == from_session_index)
     return 0;

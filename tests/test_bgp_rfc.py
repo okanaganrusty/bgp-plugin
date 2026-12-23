@@ -745,6 +745,16 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                          ([65000], [65002], b.ip), "to a confederation peer")
         self.assertIsNotNone(r["local_pref"])
 
+        # NO_EXPORT: in the confederation; NO_EXPORT_SUBCONFED: in our AS
+        ne, sub = "100.92.7.0/24", "100.92.8.0/24"
+        self.announce(ne, names="d", as_path=[], communities=["no-export"])
+        self.announce(sub, names="d", as_path=[], communities=["no-export-subconfed"])
+        self.wait_for(lambda: c.route(ne), 20, "NO_EXPORT: not sent to c")
+        self.wait_for(lambda: self.rib_path(sub, "d"), 20, "d's route")
+        time.sleep(1)
+        self.assertIsNone(c.route(sub), "NO_EXPORT_SUBCONFED sent to c")
+        self.assertFalse(b.route(ne) or b.route(sub), "sent to eBGP")
+
         s = "100.92.3.0/24"
         self.announce(s, names="c", as_path=[[65003, 65004], 65010],
                       local_pref=100)
