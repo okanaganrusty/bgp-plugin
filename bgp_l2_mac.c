@@ -1942,8 +1942,8 @@ bgp_evpn_local_route_fill (bgp_evpn_route_t *route, bgp_vni_bd_map_t *map,
 
   clib_memset (route, 0, sizeof (*route));
   route->route_type = route->mac_ip.route_type = BGP_EVPN_MAC_IP_ADVERTISEMENT;
-  route->mac_ip.rd_hi = bm->router_id; /* RD router-id:VNI */
-  route->mac_ip.rd_lo = map->vni;
+  route->mac_ip.rd_hi = bm->router_id;
+  route->mac_ip.rd_lo = bgp_evpn_rd_number (map->vni);
   bgp_evpn_es_t *es = bgp_evpn_es_find_by_sw_if_index (sw_if_index);
   if (es)
     clib_memcpy (route->mac_ip.esi, es->esi, 10);

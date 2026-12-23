@@ -1531,7 +1531,7 @@ bgp_encode_evpn_nlri (u8 *buffer, u32 offset, bgp_evpn_route_t *route)
       offset += 2;
       *(u32 *)(buffer + offset) = mac_ip->rd_hi; /* Router ID (already in network byte order) */
       offset += 4;
-      *(u16 *)(buffer + offset) = clib_host_to_net_u16 (mac_ip->rd_lo & 0xFFFF); /* VNI (lower 16 bits) */
+      *(u16 *)(buffer + offset) = clib_host_to_net_u16 (mac_ip->rd_lo & 0xFFFF);
       offset += 2;
 
       /* ESI (10 bytes) */
@@ -1643,7 +1643,7 @@ bgp_encode_evpn_nlri (u8 *buffer, u32 offset, bgp_evpn_route_t *route)
       offset += 2;
       *(u32 *)(buffer + offset) = imet->rd_hi; /* Router ID (already in network byte order) */
       offset += 4;
-      *(u16 *)(buffer + offset) = clib_host_to_net_u16 (imet->rd_lo & 0xFFFF); /* VNI (lower 16 bits) */
+      *(u16 *)(buffer + offset) = clib_host_to_net_u16 (imet->rd_lo & 0xFFFF);
       offset += 2;
 
       /* Ethernet Tag ID (4 bytes) */

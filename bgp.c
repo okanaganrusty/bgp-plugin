@@ -2091,7 +2091,7 @@ bgp_ctl_evpn_prefix (u8 is_add, ip4_address_t *prefix_in, u8 len, u32 vni,
       clib_memset (r, 0, sizeof (*r));
       r->route_type = r->prefix.route_type = BGP_EVPN_IP_PREFIX;
       r->prefix.rd_hi = bm->router_id;
-      r->prefix.rd_lo = vni;
+      r->prefix.rd_lo = bgp_evpn_rd_number (vni);
       r->prefix.prefix = prefix;
       r->prefix.prefix_len = len;
       if (gw)
@@ -2737,7 +2737,7 @@ BGP_CLI (bgp_memory_trace_command, "bgp memory-trace", "bgp memory-trace on|off"
 
 /* Our EVPN Type 2 / Type 3 routes (bgp evpn announce|withdraw ...). An
  * announcement replaces an earlier one with the same key; RD is
- * router-id:VNI and the label carries the VNI. */
+ * router-id:number (bgp_evpn_rd_number) and the label carries the VNI. */
 /* To every established session */
 void
 bgp_evpn_send_all (bgp_evpn_route_t *route, u8 withdraw)
@@ -2769,7 +2769,7 @@ bgp_ctl_evpn_mac_ip (u8 is_add, u8 *mac, ip4_address_t *ip, u32 vni,
 
   route.route_type = route.mac_ip.route_type = BGP_EVPN_MAC_IP_ADVERTISEMENT;
   route.mac_ip.rd_hi = bm->router_id;
-  route.mac_ip.rd_lo = vni;
+  route.mac_ip.rd_lo = bgp_evpn_rd_number (vni);
   route.mac_ip.ethernet_tag = ethernet_tag;
   clib_memcpy (route.mac_ip.mac_addr, mac, 6);
   route.mac_ip.mac_len = 48;
@@ -2832,7 +2832,7 @@ bgp_ctl_evpn_imet (u8 is_add, u32 vni, u32 ethernet_tag,
 
   route.route_type = route.imet.route_type = BGP_EVPN_INCLUSIVE_MULTICAST;
   route.imet.rd_hi = bm->router_id;
-  route.imet.rd_lo = vni;
+  route.imet.rd_lo = bgp_evpn_rd_number (vni);
   route.imet.ethernet_tag = ethernet_tag;
   route.imet.ip_len = 32;
   route.imet.originating_router_ip = *originating_ip;

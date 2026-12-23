@@ -2468,6 +2468,29 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli("bgp peer connect 10.67.0.1")
         self.assertIn("Established", self.peer_row(self.s["a"].ip))
 
+    def test_63_rd_per_vni(self):
+        """VNIs with the same low 16 bits have different route
+        distinguishers; each route is withdrawn with its own."""
+        cli, b = self.vapi.cli, self.s["b"]
+
+        def rds():
+            return {r["pmsi"]["label"]: r["rd"]
+                    for r in b.cmd("received")["routes"]
+                    if r["afi"] == "evpn" and r["type"] == 3 and
+                    r["orig"] == "9.9.9.63"}
+        vnis = (163, 65536 + 163, 2 * 65536 + 163, 65536)
+        rt = "imet vni {} originating-ip 9.9.9.63"
+        for v in vnis:
+            cli(f"bgp evpn announce {rt.format(v)} next-hop 9.9.9.63")
+            self.addCleanup(self._cli_quiet, f"bgp evpn withdraw {rt.format(v)}")
+        self.wait_for(lambda: len(rds()) == 4, 20, lambda: f"RDs: {rds()}")
+        self.assertEqual(len(set(rds().values())), 4, rds())
+        self.assertTrue(rds()[163].endswith(":163"), rds())
+        self.assertFalse(rds()[65536].endswith(":0"), rds())
+        cli(f"bgp evpn withdraw {rt.format(vnis[1])}")
+        self.wait_for(lambda: set(rds()) == {163, 131235, 65536}, 20,
+                      lambda: f"after one withdraw: {rds()}")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

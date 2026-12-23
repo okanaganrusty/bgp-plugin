@@ -3191,6 +3191,12 @@ How attributes are read:
 | VTEP, Type 3 | PMSI ingress-replication identifier; else the originating router IP. |
 | MAC Mobility | Extended community 0x06/0x00: sequence number and sticky flag. |
 
+**Our route distinguishers** are type 1, `<router-id>:<number>`. The number
+is the VNI when it is at most 65535. It has 16 bits and a VNI 24, so above that
+it is the VNI's low 16 bits, or the highest free number when another VNI here
+has that one already (`show bgp l2vpn evpn paths` shows the RD). A VNI keeps
+its number until VPP restarts. The per-ES routes of multihoming have number 0.
+
 #### Selection and programming (`bgp_l2_mac.c`)
 
 - **(VNI, MAC):** the best imported Type 2 route wins, following RFC 7432

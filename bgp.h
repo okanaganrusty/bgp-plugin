@@ -1390,6 +1390,8 @@ typedef struct
 
   /* Announced EVPN routes */
   bgp_evpn_route_t *evpn_route_pool;
+  uword *evpn_rd_by_vni; /* bgp_evpn_rd_number */
+  uword *evpn_rd_used;	 /* bitmap: the numbers taken */
 
   /* EVPN Route maps (for route targets) */
   bgp_evpn_route_map_t *evpn_route_maps;
@@ -2511,6 +2513,7 @@ u32 *bgp_evpn_es_vnis (const u8 *esi);
 uword unformat_bgp_esi (unformat_input_t *input, va_list *args);
 u8 *format_bgp_esi (u8 *s, va_list *args);
 u32 bgp_evpn_route_vni (bgp_evpn_route_t *r);
+u32 bgp_evpn_rd_number (u32 vni);
 void bgp_evpn_rib_mark_all_dirty (void);
 u32 bgp_evpn_rib_count_peer (ip46_address_t *peer);
 u32 bgp_evpn_resolve_vni (u32 raw_label);

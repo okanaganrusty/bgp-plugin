@@ -323,7 +323,7 @@ bgp_evpn_es_refresh_local_routes (void)
 	  clib_memset (r, 0, sizeof (*r));
 	  r->route_type = r->ad.route_type = BGP_EVPN_ETHERNET_AUTO_DISCOVERY;
 	  r->ad.rd_hi = bm->router_id;
-	  r->ad.rd_lo = es->vni;
+	  r->ad.rd_lo = bgp_evpn_rd_number (es->vni);
 	  clib_memcpy (r->ad.esi, es->esi, 10);
 	  r->ad.ethernet_tag = 0;
 	  r->ad.vni = es->vni;

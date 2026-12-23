@@ -10,6 +10,39 @@
 #include <bgp_evpn/bgp.h>
 #include <vnet/ethernet/ethernet.h>
 
+/* The 2-octet number in the route distinguishers <router-id>:<number> of our
+ * routes of a VNI (RFC 7432 7.9): the VNI when it fits. A VNI has 24 bits:
+ * above 65535 its low 16 bits, or, when another VNI has that number, the
+ * highest free one. A VNI keeps its number until VPP stops, so a withdraw has
+ * the RD of the announcement. 0 is the per-ES routes'. Main thread only. */
+u32
+bgp_evpn_rd_number (u32 vni)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  uword *p = hash_get (bm->evpn_rd_by_vni, vni);
+  u32 n = vni & 0xFFFF;
+
+  if (p)
+    return p[0];
+  if (!n || clib_bitmap_get (bm->evpn_rd_used, n))
+    {
+      for (n = 0xFFFF; n && clib_bitmap_get (bm->evpn_rd_used, n); n--)
+	;
+      if (!n)
+	{
+	  vlib_log_err (bm->log_class,
+			"EVPN: no free route distinguisher for VNI %u", vni);
+	  return vni & 0xFFFF;
+	}
+      vlib_log_info (bm->log_class,
+		     "EVPN: VNI %u: number %u in its route distinguisher",
+		     vni, n);
+    }
+  bm->evpn_rd_used = clib_bitmap_set (bm->evpn_rd_used, n, 1);
+  hash_set (bm->evpn_rd_by_vni, vni, n);
+  return n;
+}
+
 /* a:b of a route distinguisher, whatever its type; is_ip: <address>:<n> */
 static void
 bgp_evpn_rd_value (const u8 *rd, u32 *a, u32 *b, u8 *is_ip)
@@ -329,7 +362,7 @@ bgp_evpn_path_from_own (bgp_evpn_route_t *r, bgp_evpn_path_t *p)
       p->mpls = 1;
       p->label = map->label;
     }
-  /* Type 1, as bgp_packet.c sends it: the low 16 bits of the VNI */
+  /* Type 1, as bgp_packet.c sends it */
   p->rd[1] = 1;
   clib_memcpy (p->rd + 2, &rd_hi, 4);
   p->rd[6] = rd_lo >> 8;
