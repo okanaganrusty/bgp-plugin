@@ -2363,6 +2363,9 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli("bgp peer-group LEAVES remote-as 65020 hold-time 90")
         v.bgp_peer_group_setting(is_add=1, name="LEAVES",
                                  setting="default-originate ipv4-unicast")
+        # not every address by mistake
+        self.assertIn("prefix required", self._cli_err(
+            "bgp listen range peer-group LEAVES"))
         self.assertIn("no such peer group", self._cli_err(
             "bgp peer-group NOPE member 10.39.39.9"))
         v.bgp_listen_range_add_del(is_add=1, prefix="10.39.39.0/24",

@@ -535,16 +535,16 @@ BGP_CLI (bgp_listen_range_command, "bgp listen range",
 	 "bgp listen range <prefix> peer-group <name> [limit <n>] [del]")
 {
   ip46_address_t pfx = {};
-  u8 *name = 0, del = 0, is_ip6 = 0;
+  u8 *name = 0, del = 0, is_ip6 = 0, have_prefix = 0;
   u32 len = 0, limit = 0;
   clib_error_t *err;
 
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
       if (unformat (input, "%U/%u", unformat_ip4_address, &pfx.ip4, &len))
-	is_ip6 = 0;
+	is_ip6 = 0, have_prefix = 1;
       else if (unformat (input, "%U/%u", unformat_ip6_address, &pfx.ip6, &len))
-	is_ip6 = 1;
+	is_ip6 = 1, have_prefix = 1;
       else if (unformat (input, "peer-group %v", &name))
 	;
       else if (unformat (input, "limit %u", &limit))
@@ -556,6 +556,11 @@ BGP_CLI (bgp_listen_range_command, "bgp listen range",
 	  vec_free (name);
 	  return bgp_cli_unknown (input);
 	}
+    }
+  if (!have_prefix)
+    {
+      vec_free (name);
+      return clib_error_return (0, "prefix required");
     }
   if (!del && !name)
     return clib_error_return (0, "peer-group required");
