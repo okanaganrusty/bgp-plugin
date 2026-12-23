@@ -743,6 +743,14 @@ typedef struct
   u32 refused; /* connections refused: limit, or a setting failed */
 } bgp_listen_range_t;
 
+/* A new dynamic neighbor whose group's settings are not applied yet */
+typedef struct
+{
+  ip46_address_t addr;
+  session_handle_t handle;
+  void *accept_evt; /* for bgp_accept_evt */
+} bgp_peer_pending_t;
+
 /* BGP Session/Connection */
 typedef struct bgp_session_t_
 {
@@ -1383,7 +1391,7 @@ typedef struct
   bgp_peer_config_t *peers;
   bgp_peer_group_t *peer_groups;     /* bgp_peer_group.c */
   bgp_listen_range_t *listen_ranges; /* dynamic neighbors */
-  ip46_address_t *peer_group_pending; /* their settings, in bgp-process */
+  bgp_peer_pending_t *peer_group_pending; /* their settings, in bgp-process */
 
   /* Listener session */
 
@@ -1887,8 +1895,13 @@ clib_error_t *bgp_ctl_peer_group_member (u8 *name, ip46_address_t *addr,
 clib_error_t *bgp_ctl_listen_range (ip46_address_t *prefix, u8 len, u8 is_ip6,
 				    u8 *group, u32 limit, u8 is_add);
 u32 bgp_peer_group_members (bgp_peer_group_t *g, u8 dynamic_only);
-bgp_peer_config_t *bgp_peer_dynamic_accept (ip46_address_t *addr,
-					    const char **why);
+int bgp_peer_dynamic_accept (ip46_address_t *addr, session_handle_t handle,
+			     void *accept_evt, const char **why);
+int bgp_peer_is_pending (ip46_address_t *addr);
+void bgp_peer_pending_closed (session_handle_t handle);
+void bgp_peer_pending_flush (void);
+void bgp_accept_evt (void *arg);
+void bgp_accept_drop (void *arg);
 void bgp_peer_group_tick (void);
 void bgp_peer_group_pending (void);
 bgp_listen_range_t *bgp_listen_range_find (ip46_address_t *addr);

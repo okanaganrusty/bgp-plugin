@@ -114,13 +114,12 @@ bgp_peer_group_apply (bgp_peer_group_t *g, ip46_address_t *addr)
 
 /* A new member: the peer is made and every setting applied, or nothing is.
  * A dynamic neighbor is made in bgp_accept_evt, an RPC: CLI commands need a
- * process, so its settings follow at once in bgp-process
- * (bgp_peer_group_tick) */
+ * process, so its settings follow in bgp-process (bgp_peer_group_pending),
+ * and then the session */
 static clib_error_t *
 bgp_peer_group_join (bgp_peer_group_t *g, ip46_address_t *addr, u8 dynamic)
 {
-  bgp_main_t *bm = bgp_get_main ();
-  u32 gi = g - bm->peer_groups + 1;
+  u32 gi = g - bgp_get_main ()->peer_groups + 1;
   bgp_ctl_peer_t a;
   unformat_input_t in;
   clib_error_t *err;
@@ -139,9 +138,6 @@ bgp_peer_group_join (bgp_peer_group_t *g, ip46_address_t *addr, u8 dynamic)
       bgp_peer_config_t *p = bgp_peer_lookup (addr);
       p->dynamic = 1;
       p->enabled = 1;
-      vec_add1 (bm->peer_group_pending, *addr);
-      vlib_process_signal_event_mt (vlib_get_main (), bgp_process_node.index,
-				    0, 0);
       return 0;
     }
   if ((err = bgp_peer_group_apply (g, addr)))
@@ -351,9 +347,12 @@ bgp_listen_range_find (ip46_address_t *addr)
 }
 
 /* bgp_accept_evt: a connection from an address that is not a peer. A peer of
- * the most specific listen range's group, or 0 and why not. */
-bgp_peer_config_t *
-bgp_peer_dynamic_accept (ip46_address_t *addr, const char **why)
+ * the most specific listen range's group is made; 0, or why not. bgp-process
+ * gives it the group's settings, then accept_evt goes to bgp_accept_evt again:
+ * the OPEN depends on them. */
+int
+bgp_peer_dynamic_accept (ip46_address_t *addr, session_handle_t handle,
+			 void *accept_evt, const char **why)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_listen_range_t *best = bgp_listen_range_find (addr);
@@ -361,7 +360,10 @@ bgp_peer_dynamic_accept (ip46_address_t *addr, const char **why)
   clib_error_t *err;
 
   if (!best)
-    return 0;
+    {
+      *why = "unconfigured peer";
+      return 0;
+    }
   g = vec_elt_at_index (bm->peer_groups, best->group - 1);
   if (best->limit && bgp_peer_group_members (g, 1) >= best->limit)
     {
@@ -380,34 +382,87 @@ bgp_peer_dynamic_accept (ip46_address_t *addr, const char **why)
     }
   vlib_log_notice (bm->log_class, "dynamic neighbor %U (peer group %v)",
 		   format_bgp_addr, addr, g->name);
-  return bgp_peer_lookup (addr);
+  bgp_peer_pending_t n = { .addr = *addr, .handle = handle, .accept_evt = accept_evt };
+  vec_add1 (bm->peer_group_pending, n);
+  vlib_process_signal_event_mt (vlib_get_main (), bgp_process_node.index, 0, 0);
+  return 1;
+}
+
+static bgp_peer_pending_t *
+bgp_peer_pending_find (session_handle_t handle, ip46_address_t *addr)
+{
+  bgp_peer_pending_t *a;
+
+  vec_foreach (a, bgp_get_main ()->peer_group_pending)
+    if (addr ? bgp_addr_eq (&a->addr, addr) : a->handle == handle)
+      return a;
+  return 0;
+}
+
+/* Is it still without its settings? */
+int
+bgp_peer_is_pending (ip46_address_t *addr)
+{
+  return bgp_peer_pending_find (0, addr) != 0;
+}
+
+/* The connection closed meanwhile. bgp_peer_group_tick removes the peer. */
+void
+bgp_peer_pending_closed (session_handle_t handle)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_pending_t *a = bgp_peer_pending_find (handle, 0);
+
+  if (!a)
+    return;
+  bgp_accept_drop (a->accept_evt);
+  vec_delete (bm->peer_group_pending, 1, a - bm->peer_group_pending);
+}
+
+/* bgp disable: the connections went with the application */
+void
+bgp_peer_pending_flush (void)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_pending_t *a;
+
+  vec_foreach (a, bm->peer_group_pending)
+    clib_mem_free (a->accept_evt);
+  vec_reset_length (bm->peer_group_pending);
 }
 
 /* bgp-process, on its wake-up: new dynamic neighbors get their group's
- * settings (CLI commands, which need a process) */
+ * settings (CLI commands, which need a process), then their session */
 void
 bgp_peer_group_pending (void)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_peer_config_t *p;
-  ip46_address_t *a;
+  bgp_peer_pending_t *all = bm->peer_group_pending, *a;
 
-  vec_foreach (a, bm->peer_group_pending)
+  bm->peer_group_pending = 0;
+  vec_foreach (a, all)
     {
       clib_error_t *err;
 
-      p = bgp_peer_lookup (a);
+      p = bgp_peer_lookup (&a->addr);
       if (!p || !p->group || !p->dynamic)
-	continue;
+	{
+	  bgp_accept_drop (a->accept_evt); /* deleted meanwhile */
+	  continue;
+	}
       if ((err = bgp_peer_group_apply (
-	     vec_elt_at_index (bm->peer_groups, p->group - 1), a)))
+	     vec_elt_at_index (bm->peer_groups, p->group - 1), &a->addr)))
 	{
 	  vlib_log_err (bm->log_class, "dynamic neighbor %U removed: %U",
-			format_bgp_addr, a, format_clib_error, err);
+			format_bgp_addr, &a->addr, format_clib_error, err);
 	  clib_error_free (err);
+	  bgp_accept_drop (a->accept_evt);
+	  continue;
 	}
+      bgp_accept_evt (a->accept_evt);
     }
-  vec_reset_length (bm->peer_group_pending);
+  vec_free (all);
 }
 
 /* Once a second: a dynamic neighbor without a session in progress goes */

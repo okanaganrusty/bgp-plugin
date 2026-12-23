@@ -2775,6 +2775,56 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         time.sleep(1)
         self.assertEqual((have(), none(1)), ([2], True))
 
+    def dynamic(self, ip, asn, *settings, **cfg):
+        """A speaker that is a dynamic neighbor of group DYN when it connects"""
+        cli = self.vapi.cli
+        subprocess.run(["ip", "netns", "exec", self.NS, "ip", "addr", "add",
+                        f"{ip}/24", "dev", "vpptap"], check=True)
+        f = Speaker(self.NS, ip, asn, "1.1.9." + ip.split(".")[-1], 65000,
+                    os.path.join(self.tempdir, f"speaker-{ip}.log"))
+        def clean():
+            f.stop()
+            self.wait_for(lambda: ip not in cli("show bgp peers"), 20,
+                          "dynamic neighbor not removed")
+            cli("bgp listen range 10.39.39.0/24 del")
+            cli("bgp peer-group DYN del")
+        if cfg:
+            f.cmd("config", **cfg)
+        cli(f"bgp peer-group DYN remote-as {asn}")
+        for s in settings:
+            cli(f"bgp peer-group DYN config {s}")
+        cli("bgp listen range 10.39.39.0/24 peer-group DYN")
+        self.addCleanup(clean)
+        return f
+
+    def test_72_dynamic_neighbor_settings(self):
+        """The group's settings are in the first OPEN to a dynamic neighbor:
+        its IPv6 family, ADD-PATH and local-as; each time it connects."""
+        ip = "10.39.39.17"
+        f = self.dynamic(ip, 65020, "ipv6-unicast on", "local-as 65099",
+                         "add-path ipv4-unicast both",
+                         "default-originate ipv4-unicast",
+                         mp=["evpn", "ipv4", "ipv6"], add_path_ipv4=3)
+        for i in range(3):
+            n = f.sessions()
+            f.cmd("connect", peer=self.VPP_IP)
+            f.up(after=n)
+            self.wait_for(lambda: f.route("0.0.0.0/0"), 20, "no default route")
+            st, = self.vapi.bgp_peer_stats_dump(remote_addr=ip)
+            self.assertEqual((f.route("0.0.0.0/0")["as_path"],
+                              st.cap_ipv6_unicast, st.add_path_ipv4_tx),
+                             ([65099], True, True), f"connection {i + 1}")
+            f.cmd("close")
+            self.wait_for(lambda: ip not in self.vapi.cli("show bgp peers"), 20,
+                          "not removed")
+        # A setting that fails: no neighbor, and the connection is closed
+        self.vapi.cli("bgp peer-group DYN config filter in prefix-list X bogus")
+        f.cmd("connect", peer=self.VPP_IP)
+        self.wait_for(lambda: "refused" in self.vapi.cli("show bgp peer-groups")
+                      and ip not in self.vapi.cli("show bgp peers"), 20, "kept")
+        time.sleep(1)
+        self.assertFalse(f.cmd("stats")["established"])
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

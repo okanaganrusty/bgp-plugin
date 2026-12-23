@@ -389,6 +389,7 @@ bgp_disable (vlib_main_t *vm)
   vnet_application_detach (da);
 
   bgp_main_thread_lock ();
+  bgp_peer_pending_flush ();
   bm->app_index = ~0; /* queued transport events check this and drop out */
   hash_free (bm->session_by_handle);
   vec_free (bm->wrk);

@@ -1114,7 +1114,8 @@ vpp# show bgp peer-groups
   same kind replaces them.
 - **The options can't change** while the group has members.
 - **Dynamic neighbors:** a connection from an address that is not a peer, in
-  a listen range, makes a passive member of the range's group. With more than
+  a listen range, makes a passive member of the range's group. It gets the
+  group's settings before the session starts. With more than
   one range, the most specific wins. At `limit` dynamic members, more
   connections are refused (`refused` in `show bgp peer-groups`). Without a
   range, a connection from an unknown address is still refused.

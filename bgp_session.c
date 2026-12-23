@@ -1097,7 +1097,17 @@ bgp_session_rx (bgp_session_t *session)
 
 /* --- BGP-thread handlers ------------------------------------------------- */
 
-static void
+/* An accepted connection that gets no session */
+void
+bgp_accept_drop (void *arg)
+{
+  bgp_xport_evt_t *e = arg;
+
+  bgp_xport_close_handle (e->handle);
+  clib_mem_free (e);
+}
+
+void
 bgp_accept_evt (void *arg)
 {
   bgp_xport_evt_t *e = arg;
@@ -1113,12 +1123,13 @@ bgp_accept_evt (void *arg)
 
   if (bm->router_id == 0)
     reject = "router-id not configured";
-  else if (!(peer = bgp_peer_config_find (&remote_addr)) &&
-	   !(peer = bgp_peer_dynamic_accept (&remote_addr, &reject)))
+  else if (!(peer = bgp_peer_config_find (&remote_addr)))
     {
-      if (!reject)
-	reject = "unconfigured peer";
+      if (bgp_peer_dynamic_accept (&remote_addr, e->handle, e, &reject))
+	return; /* it comes back here with its settings */
     }
+  else if (peer->dynamic && bgp_peer_is_pending (&remote_addr))
+    reject = "session already in progress";
   else if (!peer->enabled)
     reject = "peer disabled";
   else if (!ip46_address_is_zero (&peer->local_addr) &&
@@ -1277,7 +1288,11 @@ bgp_closed_evt (void *arg)
   bgp_session_t *session = bgp_session_by_handle (handle);
 
   if (!session)
-    return;
+    {
+      if (bgp_is_enabled ())
+	bgp_peer_pending_closed (handle);
+      return;
+    }
 
   vlib_log_warn (bgp_get_main ()->log_class,
 		 "Peer %U disconnected (state: %U, local-AS: %u, remote-AS: %u)",
