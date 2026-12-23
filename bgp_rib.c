@@ -22,6 +22,8 @@
  */
 
 #include <bgp_evpn/bgp.h>
+#include <vnet/fib/fib_path.h>
+#include <vnet/fib/fib_path_list.h>
 #include <vnet/fib/fib_table.h>
 #include <vnet/fib/fib_entry.h>
 #include <vnet/fib/fib_entry_track.h>
@@ -46,6 +48,16 @@ bgp_rib_path (u32 index)
 
 static void bgp_rib_prefix_update (bgp_rib_prefix_t *rp, u32 changed);
 
+/* The best preference of the paths that are up */
+static fib_path_list_walk_rc_t
+bgp_nh_cost_cb (fib_node_index_t pl, fib_node_index_t pi, void *arg)
+{
+  u16 *cost = arg;
+  if (fib_path_is_resolved (pi))
+    *cost = clib_min (*cost, fib_path_get_preference (pi));
+  return FIB_PATH_LIST_WALK_CONTINUE;
+}
+
 static void
 bgp_nh_resolve (bgp_nh_t *nh)
 {
@@ -57,6 +69,7 @@ bgp_nh_resolve (bgp_nh_t *nh)
   nh->reachable = 0;
   nh->via.as_u32 = 0;
   nh->via_len = 0;
+  nh->cost = 0;
   /* An entry the FIB made only to track a recursive next hop (ours, once a
    * path through it is installed) forwards as its cover does: look there. */
   while (fei != FIB_NODE_INDEX_INVALID &&
@@ -77,6 +90,8 @@ bgp_nh_resolve (bgp_nh_t *nh)
   nh->reachable = 1;
   nh->via = via->fp_addr.ip4;
   nh->via_len = via->fp_len;
+  nh->cost = (u16) ~0;
+  fib_path_list_walk (fib_entry_get_path_list (fei), bgp_nh_cost_cb, &nh->cost);
 }
 
 static u32
@@ -159,13 +174,13 @@ bgp_nh_tick (void)
       bgp_nh_t old = *nh;
       bgp_nh_resolve (nh);
       if (old.reachable != nh->reachable || old.via.as_u32 != nh->via.as_u32 ||
-	  old.via_len != nh->via_len)
+	  old.via_len != nh->via_len || old.cost != nh->cost)
 	{
-	  vlib_log_info (bm->log_class, "next hop %U: %s%s%U/%u",
+	  vlib_log_info (bm->log_class, "next hop %U: %s%s%U/%u cost %u",
 			 format_ip4_address, &nh->addr,
 			 nh->reachable ? "reachable" : "unreachable",
 			 nh->reachable ? " via " : "", format_ip4_address,
-			 &nh->via, nh->via_len);
+			 &nh->via, nh->via_len, nh->cost);
 	  changed = clib_bitmap_set (changed, nh - bm->nhs, 1);
 	}
     }
@@ -319,7 +334,17 @@ bgp_rib_is_internal (bgp_rib_entry_t *e)
   return e->from_ibgp || e->from_confed;
 }
 
-/* Tie-breakers after MED: eBGP first, lowest BGP identifier (the
+/* The IGP cost to the next hop: VPP's FIB has the path preference for it, 0 for
+ * a connected route */
+static inline u32
+bgp_rib_igp_cost (bgp_rib_entry_t *e)
+{
+  return e->nh_index == ~0 ?
+	   0 :
+	   pool_elt_at_index (bgp_get_main ()->nhs, e->nh_index)->cost;
+}
+
+/* Tie-breakers after MED: eBGP first, lowest IGP cost, lowest BGP identifier (the
  * ORIGINATOR_ID of a reflected route, RFC 4456 9), shortest CLUSTER_LIST,
  * lowest peer address. < 0: a is preferred. */
 static int
@@ -332,6 +357,8 @@ bgp_rib_cmp_tiebreak (bgp_rib_entry_t *a, bgp_rib_entry_t *b)
 
   if (bgp_rib_is_internal (a) != bgp_rib_is_internal (b))
     return bgp_rib_is_internal (a) - bgp_rib_is_internal (b);
+  if (bgp_rib_igp_cost (a) != bgp_rib_igp_cost (b))
+    return bgp_rib_igp_cost (a) < bgp_rib_igp_cost (b) ? -1 : 1;
   if (ia != ib)
     return ia < ib ? -1 : 1;
   if (a->cluster_len != b->cluster_len)
@@ -344,8 +371,8 @@ bgp_rib_cmp_tiebreak (bgp_rib_entry_t *a, bgp_rib_entry_t *b)
 
 /* RFC 4271 9.1.2.2, among these paths of one prefix: highest LOCAL_PREF, shortest
  * AS_PATH, lowest ORIGIN, lowest MED among paths from the same neighbouring
- * AS, eBGP over iBGP, lowest BGP identifier, lowest peer address. The IGP cost
- * to the next hop is not compared: the FIB has no metric for it.
+ * AS, eBGP over iBGP, lowest IGP cost to the next hop, lowest BGP identifier,
+ * lowest peer address.
  *
  * MED only orders paths of the same neighbouring AS, so comparing pairs in
  * sequence would depend on arrival order. A path beaten on MED is therefore
@@ -432,6 +459,9 @@ bgp_why_step (u8 *s, bgp_why_path_t *x, bgp_why_path_t *y, u8 x_wins)
 				 "goes first", who) :
 		      format (s, "learned over eBGP, preferred to %v, learned "
 				 "over iBGP", who);
+  else if (x->igp_cost != y->igp_cost)
+    s = format (s, "%s IGP cost to the next hop than %v (%u vs %u)",
+		W ("lower", "higher"), who, x->igp_cost, y->igp_cost);
   else if (x->id != y->id)
     s = format (s, "%s router ID than %v (%U vs %U)", W ("lower", "higher"),
 		who, format_ip4_address, &x->id, format_ip4_address, &y->id);
@@ -460,6 +490,7 @@ bgp_rib_why_path (bgp_rib_entry_t *e, bgp_why_path_t *w)
     .neighbor_as = e->neighbor_as,
     .id = e->originator_id ? e->originator_id : e->peer_bgp_id,
     .cluster_len = e->cluster_len,
+    .igp_cost = bgp_rib_igp_cost (e),
     .own = e->source != BGP_RIB_SOURCE_PEER,
     .llgr = (e->wk & BGP_WK_LLGR_STALE) != 0,
     .origin = e->origin,
@@ -562,7 +593,7 @@ table:
 /* ECMP ("bgp ipv4-unicast maximum-paths"): the paths of cand that go in the
  * FIB with best, best first. A path qualifies when it is as good as best
  * up to the tie-breakers: same LOCAL_PREF, AS_PATH length, ORIGIN, both
- * eBGP or both iBGP, from the same neighbouring AS with the same MED (with
+ * eBGP or both iBGP, same IGP cost, from the same neighbouring AS with the same MED (with
  * "relax": from any AS, not beaten on MED within its own), and has another
  * next hop. Our own routes are not combined. */
 static u32 *
@@ -587,7 +618,8 @@ bgp_rib_multipath (u32 *cand, u32 best)
 	continue;
       e = bgp_rib_path (*pi);
       if (e->source != BGP_RIB_SOURCE_PEER || bgp_rib_cmp_pre_med (e, b) ||
-	  bgp_rib_is_internal (e) != bgp_rib_is_internal (b))
+	  bgp_rib_is_internal (e) != bgp_rib_is_internal (b) ||
+	  bgp_rib_igp_cost (e) != bgp_rib_igp_cost (b))
 	continue;
       if (e->neighbor_as == b->neighbor_as)
 	skip = e->med != b->med;

@@ -422,6 +422,7 @@ typedef struct
   u8 reachable;         /* resolved by a route other than the default drop */
   ip4_address_t via;    /* the route it resolves through */
   u8 via_len;
+  u16 cost;             /* IGP cost: the preference of that route's paths */
 } bgp_nh_t;
 
 /* Attributes of an IPv4 unicast route, as received. The vectors stay the
@@ -2661,6 +2662,7 @@ typedef struct
 {
   ip46_address_t *peer;
   u32 path_id, local_pref, as_len, med, neighbor_as, id, cluster_len;
+  u32 igp_cost;
   u8 own, llgr, origin, internal;
   u8 v6; /* IPv6: our own after LOCAL_PREF; no LLGR or path ID */
 } bgp_why_path_t;

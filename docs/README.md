@@ -199,7 +199,7 @@ hidden visibility with explicit exports" (9c6b61f4b) libvnet exports only
 | `bd_export_ip_mac_api.patch` | Exports the bridge domain ARP/ND table API (`bd_add_del_ip_mac`, `bd_set_flags`). The plugin looks both up at run time. | The plugin builds, but **`arp-suppress` is refused**: no [ARP/ND suppression](#arpnd-suppression). |
 | `l2fib_export_entry_api.patch` | Exports the L2 FIB entry API. | **The build stops** at VPP's `check-vnet-exports` step. |
 | `mpls_tunnel_export_api.patch` | Exports the L2 MPLS tunnel API (`vnet_mpls_tunnel_create`, `_path_add`, `_get_index`, `_del`, `mpls_tunnel_get`, `fib_path_ext_list_flush`, `bd_add_member`, `bd_remove_member`). | **The build stops**, as above. |
-| `fib_export_query_api.patch` | Exports the FIB queries (`fib_entry_get_best_source`, `fib_entry_encode`, `fib_entry_is_resolved`, `fib_table_get_less_specific`). | **The build stops**, as above. |
+| `fib_export_query_api.patch` | Exports the FIB queries (`fib_entry_get_best_source`, `fib_entry_encode`, `fib_entry_is_resolved`, `fib_entry_get_path_list`, `fib_path_is_resolved`, `fib_path_get_preference`, `fib_table_get_less_specific`). | **The build stops**, as above. |
 | `bfd_export_session_api.patch` | Exports the BFD session API (`bfd_udp_add_session`, `bfd_udp_del_session`, `bfd_main`), which is in the bfd plugin on 27.02. | The plugin builds, but **`bgp peer bfd` is refused**: no BFD for BGP sessions. |
 | `bfd_export_session_change_api.patch` | Exports `bfd_udp_mod_session` and `bfd_udp_session_set_flags` too. | BFD works, but **new timers and `bfd off` close the BGP session** at the peer. |
 
@@ -3469,8 +3469,12 @@ locally (`bgp announce`) or redistributed (connected and static routes,
 - **Best path:** selected again on every change to a path of the prefix
   (RFC 4271 9.1.2.2). In order: highest LOCAL_PREF, shortest AS_PATH, lowest
   ORIGIN, lowest MED (only between paths from the same neighbouring AS; a
-  missing MED is 0), eBGP over iBGP, lowest router-id, lowest peer address.
-  - The IGP cost to the next hop isn't compared.
+  missing MED is 0), eBGP over iBGP, lowest IGP cost to the next hop, lowest
+  router-id, lowest peer address.
+  - The IGP cost is the `preference` of the route to the next hop in VPP's main
+    table: 0 for a connected route, 0-255 for others. linux-cp sets it from
+    the kernel route's metric (its low 8 bits). It is compared for IPv4 unicast
+    only. ECMP needs equal costs.
   - Only usable paths take part: the next hop must have a route and not be
     one of our own addresses, and the path must not be suppressed by flap
     damping or rejected by RPKI.

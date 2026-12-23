@@ -620,6 +620,50 @@ class TestBGPBestPath(MultiSpeakerTopology, VppTestCase):
             self.s[n].withdraw(p)
         self.expect(p, "d", "d", "iBGP alone")
 
+    def test_22_igp_cost(self):
+        """The IGP cost to the next hop (the FIB path preference): after eBGP
+        over iBGP, before the router-id; follows the FIB; ECMP needs equal
+        costs."""
+        p, cli = "10.122.0.0/16", self.vapi.cli
+        nh = {n: f"198.18.{i}.1" for i, n in enumerate("abcd")}
+        cost = {}
+
+        def route(n, c):
+            net, via = nh[n][:-1] + "0/24", self.PEERS[n][0]
+            if n in cost:
+                cli(f"ip route del {net} via {via} preference {cost.pop(n)}")
+            if c is not None:
+                cli(f"ip route add {net} via {via} preference {c}")
+                cost[n] = c
+
+        def best(want, msg):
+            def have():
+                return {n for n, fl in self.paths(p).items() if "B" in fl}
+            self.wait_for(lambda: have() == {want}, 20,
+                          lambda: f"{msg}: best {have()}, not {want}")
+        for n, c in zip("abcd", (10, 20, 10, 0)):
+            self.addCleanup(route, n, None)
+            route(n, c)
+            self.announce(p, n, nexthop=nh[n])
+        self.wait_for(lambda: len(self.paths(p)) == 4, msg="four paths")
+        best("a", "a and c 10, b 20; d is iBGP")
+        self.assertEqual(self.reasons(p)["b"], "not best: higher IGP cost to "
+                         f"the next hop than the path from {self.s['a'].ip} "
+                         "(20 vs 10)")
+        self.multipath(4, relax=True)
+        self.wait_for(lambda: self.active(p) == {nh["a"], nh["c"]}, 20,
+                      lambda: f"ECMP a and c: {self.active(p)}")
+        route("a", 30)
+        best("c", "a now 30")
+        route("c", 40)
+        best("b", "c now 40")
+        self.assertEqual(self.active(p), {nh["b"]})
+        for n in "ac":
+            route(n, 20)
+        self.wait_for(lambda: self.active(p) == {nh[n] for n in "abc"}, 20,
+                      lambda: f"ECMP of all three: {self.active(p)}")
+        best("b", "equal costs: the router-id")
+
     def test_20_own_route_returned(self):
         """With allowas-in (one AS for every leaf) a peer can send our own
         EVPN routes back: a route whose next hop is our VTEP (here the
