@@ -40,7 +40,7 @@
 #define BGP_VERSION 4
 #define BGP_HEADER_LEN 19
 #define BGP_MAX_MESSAGE_SIZE 4096
-#define BGP_MAX_PEERS 256 /* one session each, in a pool of fixed size */
+#define BGP_MAX_PEERS 1024 /* one session each, in a pool of fixed size */
 #define BGP_MAX_EXT_MESSAGE_SIZE 65535 /* RFC 8654 */
 #define BGP_MARKER_SIZE 16
 

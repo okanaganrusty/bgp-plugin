@@ -2462,24 +2462,30 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                                   ["communities"]) == 400, 20, "aggregate")
 
     def test_62_peer_limit(self):
-        """256 peers, with a session each; the next one is refused."""
+        """1024 peers, with a session each; the next one is refused. The
+        sessions with routes go on."""
         cli, extra = self.vapi.cli, []
         def drop():
             for ip in extra:
                 cli(f"bgp peer delete {ip}")
         self.addCleanup(drop)
-        for i in range(256 - len(self.PEERS)):
+        for i in range(1024 - len(self.PEERS)):
             ip = f"10.66.{i // 200}.{i % 200 + 1}"
             cli(f"bgp peer add remote {ip} remote-as 65100 mode active")
             extra.append(ip)
             cli(f"bgp peer connect {ip}")
-        self.assertIn("at most 256 peers", self._cli_err(
+        self.assertIn("at most 1024 peers", self._cli_err(
             "bgp peer add remote 10.67.0.1 remote-as 65100"))
         cli(f"bgp peer delete {extra.pop()}")
         cli("bgp peer add remote 10.67.0.1 remote-as 65100 mode active")
         extra.append("10.67.0.1")
         cli("bgp peer connect 10.67.0.1")
-        self.assertIn("Established", self.peer_row(self.s["a"].ip))
+        self.assertEqual(len(self.vapi.bgp_peer_stats_dump()), 1024)
+        self.announce("100.162.1.0/24", names="a")
+        self.wait_for(lambda: self.s["b"].route("100.162.1.0/24"), 20,
+                      "no route with 1024 peers")
+        for n in self.PEERS:
+            self.assertIn("Established", self.peer_row(self.s[n].ip))
 
     def test_63_rd_per_vni(self):
         """VNIs with the same low 16 bits have different route

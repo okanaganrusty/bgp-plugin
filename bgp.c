@@ -312,11 +312,12 @@ bgp_enable (vlib_main_t *vm)
       u32 thread_index = wrk - bm->wrk;
       wrk->vpp_event_queue = session_main_get_vpp_event_queue (thread_index);
 
-      /* Initialize session pool for this worker, out of the BGP heap. The pool
+      /* The session pool, out of the BGP heap: only the BGP thread has
+       * sessions (BGP_THREAD_INDEX), so only it has a pool. The pool
        * is fixed-size so it never reallocates; allocating it here is the only
        * heap operation for the pool backing store, and it is reclaimed when the
        * heap is destroyed in bgp_disable. */
-      if (!wrk->session_pool)
+      if (thread_index == BGP_THREAD_INDEX && !wrk->session_pool)
 	{
 	  clib_mem_heap_t *oldheap = bgp_mem_push_heap ();
 	  pool_init_fixed (wrk->session_pool, BGP_MAX_PEERS);
