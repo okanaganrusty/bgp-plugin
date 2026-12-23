@@ -711,9 +711,15 @@ bgp_session_stop (bgp_session_t *session, u8 error_code, u8 error_subcode,
 
   /* A close without a NOTIFICATION, or the hold time expiring, may be the
    * peer restarting: graceful restart keeps its routes (bgp_gr.c). Any other
-   * reason ends a restart already in progress. */
-  session->gr_graceful = (error_code == 0 || error_code == BGP_ERR_HOLD_TIMER)
-			 && !session->tx_overflow;
+   * reason ends a restart already in progress. A NOTIFICATION on the
+   * established session, ours (sent before the call) or the peer's, is such a
+   * reason (RFC 4724 4); one while we connect again is not: the peer may not
+   * be ready. */
+  session->gr_graceful =
+    (error_code == BGP_ERR_HOLD_TIMER ||
+     (error_code == 0 &&
+      !(session->notified && session->state == BGP_STATE_ESTABLISHED))) &&
+    !session->tx_overflow;
   if (!session->gr_graceful)
     bgp_gr_purge_all (session, "session closed");
 
@@ -726,6 +732,7 @@ bgp_session_stop (bgp_session_t *session, u8 error_code, u8 error_subcode,
   bgp_session_close_transport (session);
   bgp_session_state_change (session, BGP_STATE_IDLE);
   session->gr_graceful = 0; /* used by the change to Idle only */
+  session->notified = 0;
 
   bgp_peer_config_t *peer = bgp_peer_config_find (&session->remote_addr);
   if (!peer || !peer->enabled ||

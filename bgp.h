@@ -867,6 +867,8 @@ typedef struct bgp_session_t_
   u8 peer_gr_afis;      /* AFI/SAFIs it lists (BGP_GR_*) */
   u8 peer_gr_fwd;       /* ... with the Forwarding State bit */
   u16 peer_gr_time;     /* its restart time, s */
+  u8 notified;          /* a NOTIFICATION was sent or received on this
+			   connection */
   u8 gr_graceful;       /* set by bgp_session_stop: the close may be a
 			   restart of the peer */
   u8 gr_stale;          /* AFI/SAFIs whose routes are kept as stale */

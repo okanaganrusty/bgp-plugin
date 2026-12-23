@@ -417,6 +417,7 @@ bgp_send_notification (bgp_session_t *session, u8 error_code, u8 error_subcode)
 
   session->last_error_code = error_code;
   session->last_error_subcode = error_subcode;
+  session->notified = 1;
 
   vlib_log_warn (bgp_get_main ()->log_class, "Sending BGP NOTIFICATION to %U (code=%u, subcode=%u)",
           format_bgp_addr, &session->remote_addr, error_code, error_subcode);
@@ -1390,6 +1391,7 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
     case BGP_MSG_NOTIFICATION:
       {
         bgp_bmp_notification (session, data, len, 0);
+        session->notified = 1;
         if (len >= BGP_HEADER_LEN + 2)
           {
             u8 error_code = data[BGP_HEADER_LEN];

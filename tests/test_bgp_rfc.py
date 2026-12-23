@@ -2491,6 +2491,24 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: set(rds()) == {163, 131235, 65536}, 20,
                       lambda: f"after one withdraw: {rds()}")
 
+    def test_64_graceful_restart_notification(self):
+        """RFC 4724 4: a session that ends with a NOTIFICATION, ours or the
+        peer's, is not a restart: its routes go."""
+        a, p = self.gr_peer("a", eor=False), "100.106.4.0/24"
+        for what, msg in (("ours", "ff" * 16 + "001302"),        # bad length
+                          ("the peer's", "ff" * 16 + "0015030600")):
+            a.add(p)
+            self.wait_for(lambda: p in self.fib(), 20, "installed")
+            a.cmd("forget", prefixes=[p])
+            n = a.sessions()
+            a.cmd("raw", hex=msg)
+            self.wait_for(lambda: p not in self.fib(), 10,
+                          f"{what}: route kept as stale")
+            self.assertNotIn("Keeping stale routes",
+                             self.vapi.cli(f"show bgp peer {a.ip}"), what)
+            self.vapi.cli(f"bgp peer connect {a.ip}")
+            a.up(after=n)
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
