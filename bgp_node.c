@@ -149,6 +149,7 @@ bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
 
       /* IPv4 next hops: re-resolve, re-run the decision on a change */
       bgp_nh_tick ();
+      bgp_rib6_nh_tick ();
 
       /* Limits: memory sampling, drop events, refresh, stats gauges */
       bgp_limits_tick (now);

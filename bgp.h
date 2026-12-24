@@ -600,6 +600,8 @@ typedef struct
   u8 confed_len;        /* leading AS_CONFED_SEQUENCE ASNs in as_path */
   u8 as_set;            /* the path had an AS_SET: 1 in its length */
   u8 local;             /* bgp ipv6-unicast network */
+  u8 nh_inside;         /* the next hop is an address in the prefix */
+  u8 nh_self;           /* ... which only the route itself leads to */
   u8 stale;             /* not re-sent yet: graceful restart, or Enhanced
 			 * Route Refresh */
   u8 from_ibgp;
@@ -1594,6 +1596,7 @@ typedef struct
   u8 rib6_hash_ready;
   u8 ipv6_install_off;
   u32 rib6_n_paths, rib6_installed;
+  u32 rib6_n_nh_inside; /* paths with nh_inside */
   ip6_address_t ipv6_next_hop; /* zero: the interface's address */
   bgp_ipv4_table_t *ipv4_tables; /* main table first */
   u8 ipv4_max_paths;       /* ECMP: paths per prefix in the FIB, 1: off */
@@ -1831,6 +1834,8 @@ int bgp_rib_has_path (ip4_address_t *prefix, u8 prefix_len,
 		      u32 peer_session_index, u32 path_id);
 int bgp_rib_path_usable (bgp_rib_prefix_t *rp, bgp_rib_entry_t *e);
 void bgp_nh_tick (void);
+void bgp_rib6_nh_tick (void);
+u8 bgp_rib6_usable (bgp_rib6_path_t *p);
 u32 bgp_rib_count_in_fib (u32 fib_index);
 void bgp_rib_clear_fib (void);
 void bgp_rib_cleanup_peer_routes (u32 peer_session_index);

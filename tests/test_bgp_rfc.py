@@ -2890,6 +2890,52 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                       f"del {a} via {na}", f"del {b} via {nb}"):
                 self.vapi.cli("ip route " + x)
 
+    def test_76_ipv6_next_hop_through_itself(self):
+        """IPv6: a next hop inside the prefix, resolved only by that prefix or
+        a less specific one, is not used nor sent on; a more specific route to
+        it makes the path usable. A connected subnet stays usable."""
+        cli, b = self.vapi.cli, self.s["b"]
+        self.v6_setup()
+        for n in "bc":
+            self.addCleanup(self.reset_peer, n, True, mp=["evpn", "ipv4"])
+            self.addCleanup(cli, f"bgp peer ipv6-unicast {self.s[n].ip} off")
+            cli(f"bgp peer ipv6-unicast {self.s[n].ip} on")
+            self.reset_peer(n, True, mp=["evpn", "ipv4", "ipv6"])
+        p, wide, via = "2001:db8:76::/48", "2001:db8::/32", self.V6["b"]
+        def send(op, prefix, nh):
+            b.cmd("ipv6", op=op, prefix=prefix, nexthop=nh, as_path=[65002])
+        for x in (p, wide, "fd00:39::/64"):
+            self.addCleanup(b.cmd, "ipv6", op="del", prefix=x)
+        def fib():
+            return f"{p} fib" in cli(f"show ip6 fib {p}")
+        send("add", p, "2001:db8:76::1")
+        self.wait_for(lambda: "b" in self.paths6(p), 20, "path not stored")
+        why = "next hop 2001:db8:76::1 resolves through this prefix"
+        self.assertIn(why, cli(f"show bgp ipv6 {p} detail"))
+        send("add", wide, via)  # less specific: does not help
+        self.wait_for(lambda: self.route6("c", wide), 20, "wide not sent on")
+        time.sleep(2.2)
+        self.assertFalse(fib())
+        self.assertIsNone(self.route6("c", p))
+
+        host = f"ip route %s 2001:db8:76::1/128 via {via} tap0"
+        cli(host % "add")
+        self.addCleanup(self._cli_quiet, host % "del")
+        self.wait_for(lambda: fib() and self.route6("c", p), 10,
+                      "not used with a route to the next hop")
+        self.assertNotIn(why, cli(f"show bgp ipv6 {p} detail"))
+        time.sleep(2.2)
+        self.assertTrue(fib(), "did not stay")
+        cli(host % "del")
+        self.wait_for(lambda: not fib() and not self.route6("c", p), 10,
+                      "still used without the route to the next hop")
+
+        send("add", "fd00:39::/64", via)  # tap0's subnet
+        self.wait_for(lambda: self.route6("c", "fd00:39::/64"), 20,
+                      "connected subnet not used")
+        send("del", p, "2001:db8:76::1")
+        self.wait_for(lambda: not self.paths6(p), 20, "not withdrawn")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

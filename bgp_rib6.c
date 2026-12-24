@@ -41,12 +41,54 @@ bgp_rib6_find (ip6_address_t *prefix, u8 len)
 }
 
 /* A path the decision process may use: not RPKI invalid with
- * reject-invalid on (bgp_rpki.c) */
-static inline u8
+ * reject-invalid on (bgp_rpki.c), and its next hop is not reached through the
+ * route itself (RFC 4271 9.1.2.1) */
+u8
 bgp_rib6_usable (bgp_rib6_path_t *p)
 {
-  return !(p->rpki == BGP_RPKI_INVALID && !p->local &&
-	   bgp_get_main ()->rpki_reject_invalid);
+  return !p->nh_self && !(p->rpki == BGP_RPKI_INVALID && !p->local &&
+			  bgp_get_main ()->rpki_reject_invalid);
+}
+
+/* Is the global next hop an address in the path's own prefix? */
+static u8
+bgp_rib6_nh_inside (bgp_rib6_path_t *p)
+{
+  ip6_address_t m, a = p->nh, b = p->prefix;
+
+  if (p->local || ip6_address_is_zero (&p->nh))
+    return 0;
+  ip6_address_mask_from_width (&m, p->len);
+  ip6_address_mask (&a, &m);
+  ip6_address_mask (&b, &m);
+  return ip6_address_is_equal (&a, &b);
+}
+
+/* For such a path: does nothing more specific than its prefix lead to the next
+ * hop? Then the route would, once it is in the FIB. As for IPv4 (bgp_nh_resolve,
+ * bgp_rib_path_usable), but a connected subnet wins from the route. */
+static u8
+bgp_rib6_nh_self (bgp_rib6_path_t *p)
+{
+  fib_prefix_t pfx = { .fp_proto = FIB_PROTOCOL_IP6, .fp_len = 128,
+		       .fp_addr.ip6 = p->nh };
+  fib_node_index_t fei = fib_table_lookup (0, &pfx);
+
+  /* Made by the FIB to track a next hop: it forwards as its cover does */
+  while (fei != FIB_NODE_INDEX_INVALID &&
+	 fib_entry_get_best_source (fei) == FIB_SOURCE_RR)
+    {
+      const fib_prefix_t *e = fib_entry_get_prefix (fei);
+      if (!e->fp_len)
+	break;
+      fei = fib_table_get_less_specific (0, e);
+    }
+  if (fei == FIB_NODE_INDEX_INVALID)
+    return 1;
+  u16 len = fib_entry_get_prefix (fei)->fp_len;
+  return len < p->len ||
+	 (len == p->len &&
+	  !(fib_entry_get_flags (fei) & FIB_ENTRY_FLAG_CONNECTED));
 }
 
 /* < 0: a is better, on the steps before MED: not long-lived stale (RFC 9494
@@ -161,6 +203,9 @@ format_bgp_rib6_why (u8 *s, va_list *args)
   u32 *rest = 0, *pj, other = ~0;
   bgp_why_path_t wp, wo;
 
+  if (p->nh_self)
+    return format (s, "not used: next hop %U resolves through this prefix",
+		   format_ip6_address, &p->nh);
   if (!bgp_rib6_usable (p))
     return format (s, "not used: RPKI invalid, and reject-invalid is on");
   if (p->multipath)
@@ -699,6 +744,7 @@ bgp_rib6_add (bgp_rib6_path_t *a)
 	received = p->timestamp;
       vec_free (p->as_path);
       vec_free (p->pass_attrs);
+      bm->rib6_n_nh_inside -= p->nh_inside;
     }
   *p = *a;
   p->as_path = vec_dup (a->as_path);
@@ -714,7 +760,10 @@ bgp_rib6_add (bgp_rib6_path_t *a)
 							    p->as_set));
   p->timestamp = received;
   p->installed = installed;
+  p->nh_inside = bgp_rib6_nh_inside (p);
+  bm->rib6_n_nh_inside += p->nh_inside;
   bgp_mem_pop_heap (oldheap);
+  p->nh_self = p->nh_inside && bgp_rib6_nh_self (p);
 
   bgp_rib6_update (rp, index);
 }
@@ -735,6 +784,7 @@ bgp_rib6_del (ip6_address_t *prefix, u8 len, u32 session_index, u32 path_id)
 	continue;
       if (!p->local)
 	bgp_ipv6_account (&p->peer_addr, -1);
+      bm->rib6_n_nh_inside -= p->nh_inside;
       clib_mem_heap_t *oldheap = bgp_mem_push_heap ();
       vec_free (p->as_path);
       vec_free (p->pass_attrs);
@@ -1042,6 +1092,7 @@ bgp_rib6_take_networks (void)
   bgp_mem_pop_heap (oldheap);
   bm->rib6_hash_ready = 0;
   bm->rib6_n_paths = 0;
+  bm->rib6_n_nh_inside = 0;
   bgp_peer_config_t *peer;
   vec_foreach (peer, bm->peers)
     {
@@ -1134,6 +1185,29 @@ bgp_rib6_advertise_policy (bgp_session_t *s)
     if (!bgp_rib6_ours_instead (s, rp) &&
 	!bgp_rib6_announce (s, bgp_rib6_path (rp->best), 0))
       bgp_send_ipv6_withdraw (s, &rp->prefix, rp->len, 0);
+}
+
+/* bgp-process, every second: other routes may lead to the next hops that are
+ * inside their own prefix now, or no longer */
+void
+bgp_rib6_nh_tick (void)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_rib6_path_t *p;
+  u32 *todo = 0, *pi;
+
+  if (!bm->rib6_n_nh_inside)
+    return;
+  pool_foreach (p, bm->rib6_paths)
+    if (p->nh_inside && bgp_rib6_nh_self (p) != p->nh_self)
+      vec_add1 (todo, p - bm->rib6_paths);
+  vec_foreach (pi, todo)
+    {
+      p = bgp_rib6_path (*pi);
+      p->nh_self = bgp_rib6_nh_self (p);
+      bgp_rib6_update (bgp_rib6_find (&p->prefix, p->len), *pi);
+    }
+  vec_free (todo);
 }
 
 /* RPKI (bgp_rpki.c): the VRPs changed (all = 0) or reject-invalid was

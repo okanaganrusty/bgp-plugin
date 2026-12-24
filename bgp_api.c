@@ -2333,8 +2333,7 @@ bgp_api_routes6 (vl_api_registration_t *reg, vl_api_bgp_route_dump_t *mp,
 			       .as_path = p->as_path,
 			       .confed_len = p->confed_len,
 			       .wk = p->wk,
-			       .usable = !(p->rpki == BGP_RPKI_INVALID &&
-					   !p->local && bm->rpki_reject_invalid),
+			       .usable = bgp_rib6_usable (p),
 			       .rpki = p->rpki + 1,
 			       .timestamp = p->timestamp,
 			       .installed = p->installed };
