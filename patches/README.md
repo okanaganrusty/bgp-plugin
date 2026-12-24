@@ -46,6 +46,7 @@ What each one is for, and what the plugin loses without it: docs/README.md,
 | `adj_l2_rewrite_headroom.patch` | ✓ | ✓ | VPP fix: the L2 rewrite and midchain nodes drop a packet instead of writing past the buffer headroom when it loops through tunnel encapsulation (a crash otherwise). |
 | `adj_delegate_walk_reentry.patch` | ✓ | ✓ | VPP fix: no endless FIB walk (the main thread hangs) when BFD changes the state of a neighbor that L2 MPLS tunnels use. |
 | `bfd_admin_down_forwarding.patch` | ✓ | ✓ | VPP fix: turning BFD off (AdminDown) does not stop forwarding to the neighbor for some seconds. |
+| `fib_node_list_walk_removal.patch` | ✓ | ✓ | VPP fix: withdrawing a route no longer uses a freed FIB list element when another route's next hop is inside it and the other way round (a crash otherwise, which a BGP peer can cause). |
 | `tcp_deleted_interface.patch` | ✓ | ✓ | VPP fix: a TCP connection forgets its interface when that is deleted, for example a loopback that BGP runs on (a crash otherwise). |
 | `l2fib_learn_count_warning.patch` | ✓ | ✓ | Removes a warning logged on almost every learned MAC when MAC events are on. |
 | `l2fib_export_entry_api.patch` | ✓ | ✓ | Exports `l2fib_main`, `l2fib_add_entry` and `l2fib_del_entry`. A no-op on 26.10; on 27.02 the build fails without it. |

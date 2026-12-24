@@ -19,6 +19,7 @@ Requirements: root (network namespaces) and python3.
 
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
@@ -2863,6 +2864,31 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
             if "oops" not in want:
                 self.assertNotIn("RTR error 3:", out)
             cli(f"bgp rpki cache {b.ip} del")
+
+    def test_75_next_hops_inside_each_other(self):
+        """Routes whose next hops are inside each other's prefixes, withdrawn
+        in every order: VPP goes on (fib_node_list_walk_removal.patch)."""
+        import itertools
+        routes = (("172.20.0.0/16", "172.21.1.1"), ("172.21.0.0/16", "172.20.1.1"),
+                  ("172.16.0.0/12", "172.20.2.2"))
+        for first, order in itertools.product((0, 1), itertools.permutations(routes)):
+            for p, nh in routes[::-1] if first else routes:
+                self.announce(p, names="b", nexthop=nh)
+            self.wait_for(lambda: all("b" in self.paths(p) for p, _ in routes),
+                          20, "paths not stored")
+            time.sleep(1.2)  # the next hops are looked up again every second
+            for p, _ in order:
+                self.s["b"].cmd("ipv4", op="del", prefix=p)
+            self.wait_for(lambda: not any(self.paths(p) for p, _ in routes),
+                          20, "paths not withdrawn")
+        # The same in VPP's FIB, without BGP
+        for v6 in (0, 1):
+            a, b, na, nb = (("2001:db8::/32", "2001::/16", "2001:db8:1:1::1",
+                             "2001:db8:2::2") if v6 else
+                            ("10.1.0.0/16", "10.0.0.0/8", "10.1.1.129", "10.1.2.2"))
+            for x in (f"add {a} via {na}", f"add {b} via {nb}",
+                      f"del {a} via {na}", f"del {b} via {nb}"):
+                self.vapi.cli("ip route " + x)
 
     def _cli_quiet(self, c):
         try:
