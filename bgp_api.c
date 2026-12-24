@@ -427,7 +427,7 @@ BGP_API_HANDLER (bgp_peer_add, BGP_PEER_ADD)
   a.local_as = mp->local_as;
   a.sw_if_index = mp->sw_if_index;
   a.mode = mp->connection_mode;
-  a.enable = 1; /* 0.1.0 behaviour: connect at once */
+  a.enable = 1; /* bgp_peer_add connects at once */
   return bgp_ctl_peer_add (&a);
 }
 
@@ -1159,7 +1159,7 @@ BGP_API_DUMP (bgp_startup_config_dump)
     }
 }
 
-/* ---- 1.3.0 ------------------------------------------------------------------ */
+/* ---- Peer, global and policy settings ----------------------------------- */
 
 /* These take what they get from a message as values */
 static ip4_address_t
@@ -1961,7 +1961,7 @@ BGP_API_DUMP (bgp_bmp_station_dump)
       }
 }
 
-/* ---- 1.4.0 ------------------------------------------------------------------ */
+/* ---- EVPN route lookup -------------------------------------------------- */
 
 BGP_API_DUMP (bgp_evpn_route_dump)
 {
@@ -2077,7 +2077,7 @@ BGP_API_DUMP (bgp_family_dump)
     }
 }
 
-/* ---- 1.7.0 ------------------------------------------------------------------ */
+/* ---- TCP authentication ------------------------------------------------- */
 
 BGP_API_HANDLER (bgp_peer_tcp_key_add_del, BGP_PEER_TCP_KEY_ADD_DEL)
 {
@@ -2110,7 +2110,7 @@ BGP_API_DUMP (bgp_peer_tcp_key_dump)
       }
 }
 
-/* ---- 2.1.0 ------------------------------------------------------------------ */
+/* ---- State -------------------------------------------------------------- */
 
 typedef struct
 {

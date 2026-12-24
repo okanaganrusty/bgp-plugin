@@ -10,105 +10,12 @@
  * VNET_API_ERROR_VALUE_EXIST (already exists) or VNET_API_ERROR_INVALID_VALUE
  * (anything else); the reason is in the bgp log and in bgp_get_last_error.
  *
- * Versions:
- *   0.1.0  enable/disable, local-as, router-id, peer add/del/dump, IPv4 and
- *          EVPN Type 2/3 announce, peer state events (not implemented then)
- *   1.0.0  full provisioning: peer options, EVPN VNI/L3VNI maps, route-maps,
- *          import policy, auto-RT, limits, Ethernet Segments, EVPN routes,
- *          dumps with counters, drop and state-change events. The 0.1.0
- *          messages are kept and now behave like their CLI commands.
  * Every request is autoendian: handlers get it in host byte order, and replies,
  * details and events are converted to network order when sent. Clients see
  * the usual network byte order on the wire.
- *
- *   1.1.0  iBGP / eBGP peer settings, session source (update-source) and
- *          address families: bgp_peer_set_options and
- *          bgp_peer_options_dump; bgp_get_features (EVPN dataplane present
- *          or speaker only). Earlier messages are unchanged.
- *   1.2.0  routing tables of IPv4 unicast routes: bgp_ipv4_table_add_del,
- *          bgp_ipv4_table_dump, bgp_ipv4_prefix_add_del (with a table).
- *   1.3.0  every setting of the CLI. Peers: redistribution, ADD-PATH and
- *          route limits for IPv4, BFD, graceful restart, TTL security,
- *          filters, IPv6 unicast, extended next hop, route reflection,
- *          remove-private-AS, local-AS, MRAI, shutdown message. Global:
- *          prefix / community / AS-path lists, route-policies, aggregates,
- *          damping, multipath, IPv6 networks, RPKI, BMP, cluster-id,
- *          confederation, memory size. Dumps for all of it. Earlier messages
- *          are unchanged, except that bgp_evpn_set_limits no longer clears
- *          the IPv4 route limit.
- *   1.4.0  bgp_evpn_route_dump: the paths of MAC, MAC/IP and multicast
- *          routes, with filters.
- *   1.5.0  EVPN over MPLS, and counts per address family.
- *   1.6.0  bgp_set_ebgp_requires_policy, bgp_get_ebgp_requires_policy. A
- *          filter that names a list or route-policy that does not exist now
- *          denies every route, and an eBGP peer without a filter exchanges no
- *          IPv4 unicast routes (RFC 8212) unless this is turned off.
- *   1.7.0  TCP-MD5 and TCP-AO: bgp_peer_tcp_key_add_del,
- *          bgp_peer_tcp_key_dump.
- *   2.0.0  IPv6 peers: every peer address (remote_addr, local_addr,
- *          source_addr, peer) is a vl_api_address_t, IPv4 or IPv6; the
- *          messages that have one changed. Only bgp_peer_add and
- *          bgp_peer_dump (0.1.0) stay IPv4: the dump leaves IPv6 peers out;
- *          use bgp_peer_add_v2 and bgp_peer_v2_dump.
- *          IPv6 unicast filters: bgp_peer_set_filter has an address family,
- *          prefix lists and the next hop of a route-policy take both
- *          families, and bgp_peer_config_details has the IPv6 filters.
- *          bgp_evpn_route_dump: every route type, filters for prefix, RD and
- *          route target; our routes have their route targets.
- *          bgp_get_features: tcp_auth.
- *   2.1.0  everything the show commands have: bgp_route_dump (IPv4 and IPv6
- *          paths, and what a peer has from us or sent), the programmed
- *          tunnels, MACs and prefixes of a VNI or bridge domain,
- *          bgp_peer_stats_dump, bgp_dampening_dump, bgp_rpki_vrp_dump,
- *          bgp_rpki_validate, bgp_get_memory, bgp_set_memory_trace.
- *          bgp_evpn_route_dump changed: search by bridge domain, and for
- *          received or our own routes only.
- *   2.2.0  routes imported and exported: new fields at the end of
- *          bgp_family_details (imported, exported; by EVPN route type
- *          exported), bgp_peer_stats_details (evpn_advertised),
- *          bgp_evpn_vni_details and bgp_ipv4_table_details (imported,
- *          exported).
- *   2.3.0  installed_for in the route, tunnel, MAC and prefix dumps.
- *          update-source is an interface or an address, and our next hop:
- *          update_source_addr in bgp_peer_set_options and
- *          bgp_peer_options_details, next_hop_self_ip4 and _ip6 in the
- *          latter.
- *   2.4.0  reason in bgp_route_details, bgp_evpn_route_details and
- *          bgp_evpn_rib_details: why the
- *          path is, or is not, the best path, as "show bgp rib ... detail"
- *          and "show bgp l2vpn evpn paths" say.
- *   2.5.0  duplicate MAC detection (RFC 7432 15.1):
- *          bgp_evpn_set_dup_mac_detection, bgp_evpn_get_dup_mac_detection,
- *          bgp_evpn_dup_mac_dump, bgp_evpn_dup_mac_clear.
- *   2.6.0  IPv6 unicast ECMP: bgp_ipv6_set_max_paths, bgp_ipv6_get_config.
- *          RPKI for IPv6: bgp_rpki_roa6_add_del, bgp_rpki_roa6_dump,
- *          bgp_rpki_vrp6_dump, bgp_rpki_validate6. The IPv4 dumps leave
- *          IPv6 entries out.
- *          ARP/ND suppression: bgp_evpn_vni_set_arp_suppress, and
- *          arp_suppress at the end of bgp_evpn_vni_details.
- *          ADD-PATH for IPv6 unicast: afi_safi 2 in
- *          bgp_peer_set_add_path_v2; add_path_ipv6 at the end of
- *          bgp_peer_config_details, add_path_ipv6_rx/tx at the end of
- *          bgp_peer_details.
- *          Peer groups and dynamic neighbors: bgp_peer_group_add_del,
- *          bgp_peer_group_setting, bgp_peer_group_member_add_del,
- *          bgp_peer_group_dump, bgp_listen_range_add_del,
- *          bgp_listen_range_dump; peer_group and dynamic at the end of
- *          bgp_peer_config_details.
- *          default-originate: bgp_peer_set_default_originate, and
- *          default_originate_ipv4/ipv6 at the end of
- *          bgp_peer_config_details.
- *          IPv6 soft reconfiguration inbound: bgp_route_dump view
- *          RECEIVED for IPv6.
- *          IPv6 Type 5 prefixes are programmed: bgp_evpn_fib_prefix_details
- *          has a vl_api_prefix_t prefix, not vl_api_ip4_prefix_t.
- *   2.7.0  Graceful restart for IPv6 unicast: stale_ipv6 at the end of
- *          bgp_peer_stats_details; stale in bgp_route_details for IPv6.
- *          IPv6 Type 5 prefixes of our own: bgp_evpn_prefix_add_del_v2.
- *          DF election algorithms: bgp_evpn_es_set_df, bgp_evpn_es_df_dump.
  */
 
-option version = "2.7.0";
+option version = "1.0.0";
 import "vnet/interface_types.api";
 import "vnet/ip/ip_types.api";
 import "vnet/ethernet/ethernet_types.api";
@@ -266,7 +173,7 @@ define bgp_get_last_error_reply
  * Peers
  * ========================================================================= */
 
-/** \brief Add BGP peer (0.1.0). Connects at once (active mode). Use
+/** \brief Add BGP peer. Connects at once (active mode). Use
     bgp_peer_add_v2 for timers and options. */
 autoendian autoreply define bgp_peer_add
 {
@@ -507,7 +414,7 @@ autoendian autoreply define bgp_peer_route_refresh
   vl_api_bgp_afi_safi_t afi_safi;
 };
 
-/** \brief Peers (0.1.0): basic fields. Use bgp_peer_v2_dump for state and
+/** \brief Peers: basic fields. Use bgp_peer_v2_dump for state and
     counters. */
 autoendian define bgp_peer_dump
 {
@@ -743,10 +650,10 @@ define bgp_evpn_vni_details
   u64 dropped;         /* cumulative */
   u32 imported;        /* of those routes, by the import policy */
   u32 exported;        /* our routes of the VNI that a peer has */
-  bool arp_suppress;   /* 2.6.0 */
+  bool arp_suppress;
 };
 
-/** \brief ARP/ND suppression for a configured VNI (2.6.0): the IPs of
+/** \brief ARP/ND suppression for a configured VNI: the IPs of
     remote MACs (Type 2 MAC/IP routes) go into the bridge domain's ARP/ND
     table, and VPP answers for them instead of flooding.
 */
@@ -941,7 +848,7 @@ enum bgp_evpn_df_algorithm : u8
   BGP_API_EVPN_DF_LOWEST_PREFERENCE = 3,
 };
 
-/** \brief The DF election of an Ethernet Segment (2.7.0), for all its
+/** \brief The DF election of an Ethernet Segment, for all its
     interfaces: add them first.
     @param preference - for the preference algorithms; the default of the RFC
 			is 32767 */
@@ -954,7 +861,7 @@ autoendian autoreply define bgp_evpn_es_set_df
   u16 preference;
 };
 
-/** \brief The DF election of each interface of an ES (2.7.0) */
+/** \brief The DF election of each interface of an ES */
 autoendian define bgp_evpn_es_df_dump
 {
   u32 client_index;
@@ -1014,7 +921,7 @@ autoendian autoreply define bgp_evpn_prefix_add_del
   vl_api_ip4_address_t gw;
 };
 
-/** \brief The same (2.7.0) for an IPv4 or IPv6 prefix. gw: of the same family,
+/** \brief The same for an IPv4 or IPv6 prefix. gw: of the same family,
     or zero for none. */
 autoendian autoreply define bgp_evpn_prefix_add_del_v2
 {
@@ -1034,7 +941,7 @@ autoendian autoreply define bgp_evpn_announce_bd
   u32 bd_id;
 };
 
-/** \brief 0.1.0: same as bgp_evpn_mac_ip_add_del is_add=1 (mpls_label and
+/** \brief Same as bgp_evpn_mac_ip_add_del is_add=1 (mpls_label and
     ip_len ignored: the label carries the VNI) */
 autoendian autoreply define bgp_announce_evpn_mac_ip
 {
@@ -1049,7 +956,7 @@ autoendian autoreply define bgp_announce_evpn_mac_ip
   vl_api_ip4_address_t next_hop;
 };
 
-/** \brief 0.1.0: same as bgp_evpn_imet_add_del is_add=1 */
+/** \brief Same as bgp_evpn_imet_add_del is_add=1 */
 autoendian autoreply define bgp_announce_evpn_imet
 {
   u32 client_index;
@@ -1103,7 +1010,7 @@ autoendian define bgp_evpn_rib_dump
     @param mpls - an MPLS route: mpls_label is the peer's label, vni the VNI
            here that its route targets name (0: none)
     @param reason - why it is used or not, as in "show bgp l2vpn evpn rib
-           detail" (2.4.0)
+           detail"
 */
 define bgp_evpn_rib_details
 {
@@ -1178,7 +1085,7 @@ define bgp_startup_config_details
  */
 
 /* =========================================================================
- * 1.3.0: peers
+ * Peers
  * ========================================================================= */
 
 enum bgp_remove_private_as_mode : u8
@@ -1226,7 +1133,7 @@ autoendian autoreply define bgp_peer_set_redistribute
   bool static_routes;
 };
 
-/** \brief default-originate (2.6.0): send the peer a default route of the
+/** \brief default-originate: send the peer a default route of the
     family (0.0.0.0/0 or ::/0) ourselves, in place of a learned one. At once.
     afi_safi: IPv4 or IPv6 unicast. */
 autoendian autoreply define bgp_peer_set_default_originate
@@ -1434,15 +1341,15 @@ define bgp_peer_config_details
   string ipv6_community_list_out[64];
   string ipv6_route_policy_in[64];
   string ipv6_route_policy_out[64];
-  vl_api_bgp_add_path_t add_path_ipv6; /* 2.6.0 */
-  bool default_originate_ipv4;         /* 2.6.0 */
+  vl_api_bgp_add_path_t add_path_ipv6;
+  bool default_originate_ipv4;
   bool default_originate_ipv6;
-  string peer_group[64];               /* 2.6.0: "" for none */
+  string peer_group[64];               /* "" for none */
   bool dynamic;                        /* made by a listen range */
 };
 
 /* =========================================================================
- * 1.3.0: global
+ * Global
  * ========================================================================= */
 
 /** \brief Memory guard rails with the IPv4 and IPv6 route limits (full state, 0 = no limit) */
@@ -1554,7 +1461,7 @@ define bgp_get_config_v2_reply
 };
 
 /* =========================================================================
- * 1.3.0: IPv4 and IPv6 unicast
+ * IPv4 and IPv6 unicast
  * ========================================================================= */
 
 /** \brief Our IPv4 prefixes: announced and redistributed */
@@ -1592,7 +1499,7 @@ autoendian autoreply define bgp_ipv4_set_max_paths
   bool relax;
 };
 
-/** \brief Equal-cost IPv6 paths in the FIB, 1-64 (2.6.0).
+/** \brief Equal-cost IPv6 paths in the FIB, 1-64.
     @param relax - also across neighbouring ASes
 */
 autoendian autoreply define bgp_ipv6_set_max_paths
@@ -1603,7 +1510,7 @@ autoendian autoreply define bgp_ipv6_set_max_paths
   bool relax;
 };
 
-/** \brief IPv6 unicast settings (2.6.0): next hop (zero: auto), install,
+/** \brief IPv6 unicast settings: next hop (zero: auto), install,
     maximum-paths and relax
 */
 autoendian define bgp_ipv6_get_config
@@ -1704,7 +1611,7 @@ autoendian autoreply define bgp_ipv6_set_options
 };
 
 /* =========================================================================
- * 1.3.0: policy
+ * Policy
  * ========================================================================= */
 
 /** \brief Add (or replace) or delete one entry of a prefix list. Lists are
@@ -1867,7 +1774,7 @@ autoendian define bgp_route_policy_entry_dump
 };
 
 /* =========================================================================
- * 1.3.0: RPKI and BMP
+ * RPKI and BMP
  * ========================================================================= */
 
 /** \brief RPKI cache (RPKI-RTR, RFC 8210). 0: the default.
@@ -1931,7 +1838,7 @@ define bgp_rpki_roa_details
   u32 origin_as;
 };
 
-/** \brief An IPv6 ROA configured here (2.6.0). max_length 0: the prefix
+/** \brief An IPv6 ROA configured here. max_length 0: the prefix
     length. */
 autoendian autoreply define bgp_rpki_roa6_add_del
 {
@@ -1943,7 +1850,7 @@ autoendian autoreply define bgp_rpki_roa6_add_del
   u32 origin_as;
 };
 
-/** \brief The IPv6 ROAs configured here (2.6.0) */
+/** \brief The IPv6 ROAs configured here */
 autoendian define bgp_rpki_roa6_dump
 {
   u32 client_index;
@@ -1995,7 +1902,7 @@ define bgp_bmp_station_details
 };
 
 /* =========================================================================
- * 1.4.0: EVPN route lookup
+ * EVPN route lookup
  * ========================================================================= */
 
 /* bgp_evpn_route_dump: whose routes */
@@ -2157,7 +2064,7 @@ define bgp_family_details
 };
 
 /* =========================================================================
- * 1.7.0: TCP authentication
+ * TCP authentication
  * ========================================================================= */
 
 enum bgp_tcp_key_alg : u8
@@ -2206,7 +2113,7 @@ define bgp_peer_tcp_key_details
 };
 
 /* =========================================================================
- * 2.1.0: state
+ * State
  * ========================================================================= */
 
 /* Which routes bgp_route_dump is about */
@@ -2216,7 +2123,7 @@ enum bgp_route_view : u8
 				    bgp_ipv4_prefix_dump) */
   BGP_API_ROUTES_ADVERTISED = 1, /* what a peer has from us */
   BGP_API_ROUTES_RECEIVED = 2,   /* what a peer sent, before the filters: IPv4
-				    and (2.6.0) IPv6, with soft
+				    and IPv6, with soft
 				    reconfiguration inbound */
 };
 
@@ -2381,7 +2288,7 @@ define bgp_evpn_fib_prefix_details
   u32 context;
   u32 l3vni;
   u32 bd_id;            /* ~0: the VNI is not mapped now */
-  vl_api_prefix_t prefix; /* 2.6.0: IPv4 or IPv6; table_id is of its family */
+  vl_api_prefix_t prefix; /* IPv4 or IPv6; table_id is of its family */
   u32 table_id;
   bool no_lsp;
   u32 installed_for;
@@ -2452,9 +2359,9 @@ define bgp_peer_stats_details
   string shutdown_sent[256];
   string shutdown_received[256];
   u32 evpn_advertised;
-  bool add_path_ipv6_rx; /* 2.6.0 */
+  bool add_path_ipv6_rx;
   bool add_path_ipv6_tx;
-  bool stale_ipv6; /* 2.7.0 */
+  bool stale_ipv6;
 };
 
 /** \brief Flap history (RFC 2439) */
@@ -2507,7 +2414,7 @@ define bgp_rpki_validate_reply
   vl_api_bgp_rpki_match_t state;
 };
 
-/** \brief Every IPv6 VRP in use (2.6.0), as bgp_rpki_vrp_dump */
+/** \brief Every IPv6 VRP in use, as bgp_rpki_vrp_dump */
 autoendian define bgp_rpki_vrp6_dump
 {
   u32 client_index;
@@ -2523,7 +2430,7 @@ define bgp_rpki_vrp6_details
   vl_api_ip4_address_t cache; /* 0.0.0.0: configured here */
 };
 
-/** \brief RPKI state (RFC 6811) that an IPv6 route would have (2.6.0) */
+/** \brief RPKI state (RFC 6811) that an IPv6 route would have */
 autoendian define bgp_rpki_validate6
 {
   u32 client_index;
@@ -2580,7 +2487,7 @@ autoendian autoreply define bgp_set_memory_trace
 };
 
 /* =========================================================================
- * 2.6.0: peer groups and dynamic neighbors (bgp_peer_group.c)
+ * Peer groups and dynamic neighbors (bgp_peer_group.c)
  * ========================================================================= */
 
 /** \brief Add (or change, while it has no members) or delete a peer group.

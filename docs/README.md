@@ -2378,16 +2378,13 @@ timer or reconnect fires, the last NOTIFICATION, and the next backoff.
 ## Binary API
 
 Everything the CLI can set or show is in the VPP binary API (`bgp_evpn.api`,
-version 2.1.0), so a control plane can drive the plugin without the CLI. A
+version 1.0.0), so a control plane can drive the plugin without the CLI. A
 test (api `test_13`) fails when a CLI command has no API message. Only
 debugging details are left to the CLI: the text of `show bgp memory trace`, and
 the RTR and BMP message counters.
 
-**2.0.0 is not compatible with 1.x clients.** Peer addresses are
-`vl_api_address_t` (IPv4 or IPv6) instead of IPv4 only, `bgp_peer_set_filter`
-has an address family, and `bgp_evpn_route_dump` has more search fields (also
-in 2.1.0: bridge domain, and received or our own routes only). Use
-the `bgp_evpn.api.json` of the plugin you run.
+Peer addresses are `vl_api_address_t` (IPv4 or IPv6). Use the
+`bgp_evpn.api.json` of the plugin you run.
 
 **Same behaviour as the CLI.** Each configuration message calls the same
 plugin operation (`bgp_ctl_*`) as the matching CLI command and the
@@ -2408,12 +2405,12 @@ The reason is logged and returned by `bgp_get_last_error`.
 | Global | `bgp_enable`, `bgp_disable`, `bgp_set_local_as`, `bgp_set_router_id`, `bgp_get_config`, `bgp_get_last_error` |
 | Peers | `bgp_peer_add_v2` (every option, including timers, ADD-PATH, max-routes, soft-reconfig, enable), `bgp_peer_del`, `bgp_peer_enable_disable`, `bgp_peer_set_mode`, `bgp_peer_set_add_path`, `bgp_peer_set_max_routes`, `bgp_peer_set_soft_reconfig`, `bgp_peer_clear`, `bgp_peer_soft_in`, `bgp_peer_soft_out`, `bgp_peer_route_refresh` |
 | Peer iBGP / eBGP, source, address families | `bgp_peer_set_options` (local-pref, next-hop-self, enforce-first-as, allowas-in, update-source, ipv4-unicast / l2vpn-evpn; only the fields flagged `set_*` change), `bgp_peer_options_dump` (is_ibgp, mode, those settings, source address, configured and negotiated families, `as_path_rejected`) |
-| Peer settings (1.3.0) | `bgp_peer_set_redistribute` (connected, static), `bgp_peer_set_add_path_v2` and `bgp_peer_set_max_routes_v2` (per address family), `bgp_peer_set_filter` (prefix-list, community-list, route-policy; in or out), `bgp_peer_set_bfd`, `bgp_peer_set_graceful_restart`, `bgp_peer_set_ttl_security`, `bgp_peer_set_ipv6_unicast`, `bgp_peer_set_extended_nexthop`, `bgp_peer_set_route_reflector_client`, `bgp_peer_set_remove_private_as`, `bgp_peer_set_local_as`, `bgp_peer_set_mrai`, `bgp_peer_shutdown` (with a message); all read back with `bgp_peer_config_dump` |
-| Global settings (1.3.0) | `bgp_set_limits` (with the IPv4 route limit), `bgp_set_memory_size`, `bgp_set_cluster_id`, `bgp_set_confederation_id`, `bgp_confederation_peer_add_del`, `bgp_clear_rib`; read back with `bgp_get_config_v2` |
-| eBGP policy (1.6.0) | `bgp_set_ebgp_requires_policy`, `bgp_get_ebgp_requires_policy` (RFC 8212) |
+| Peer settings | `bgp_peer_set_redistribute` (connected, static), `bgp_peer_set_add_path_v2` and `bgp_peer_set_max_routes_v2` (per address family), `bgp_peer_set_filter` (prefix-list, community-list, route-policy; in or out), `bgp_peer_set_bfd`, `bgp_peer_set_graceful_restart`, `bgp_peer_set_ttl_security`, `bgp_peer_set_ipv6_unicast`, `bgp_peer_set_extended_nexthop`, `bgp_peer_set_route_reflector_client`, `bgp_peer_set_remove_private_as`, `bgp_peer_set_local_as`, `bgp_peer_set_mrai`, `bgp_peer_shutdown` (with a message); all read back with `bgp_peer_config_dump` |
+| Global settings | `bgp_set_limits` (with the IPv4 route limit), `bgp_set_memory_size`, `bgp_set_cluster_id`, `bgp_set_confederation_id`, `bgp_confederation_peer_add_del`, `bgp_clear_rib`; read back with `bgp_get_config_v2` |
+| eBGP policy | `bgp_set_ebgp_requires_policy`, `bgp_get_ebgp_requires_policy` (RFC 8212) |
 | What BGP holds | `bgp_family_dump`: per address family, peers, routes, paths, best, installed and ours; EVPN by route type |
 | Features | `bgp_get_features`: EVPN dataplane present (vxlan loaded) or speaker only; TCP authentication |
-| TCP authentication (2.0.0) | `bgp_peer_tcp_key_add_del`, `bgp_peer_tcp_key_dump` (without the secrets) |
+| TCP authentication | `bgp_peer_tcp_key_add_del`, `bgp_peer_tcp_key_dump` (without the secrets) |
 | Peer state | `bgp_peer_v2_dump`: state, timers, last NOTIFICATION, negotiated capabilities, and EVPN received / withdrawn / accepted / imported / filtered / dropped-per-reason, plus IPv4 counts |
 | IPv4 | `bgp_announce_prefix`, `bgp_withdraw_prefix`, `bgp_ipv4_prefix_add_del` (with a table), `bgp_ipv4_table_add_del`, `bgp_ipv4_table_dump`, `bgp_ipv4_prefix_dump` (ours, with their source), `bgp_ipv4_set_max_paths`, `bgp_ipv4_aggregate_add_del` / `_dump`, `bgp_ipv4_set_dampening`, `bgp_clear_dampening` |
 | IPv6 | `bgp_ipv6_network_add_del` / `_dump`, `bgp_ipv6_set_options` (next hop, install), `bgp_ipv6_set_max_paths`, `bgp_ipv6_get_config` |
@@ -2422,13 +2419,13 @@ The reason is logged and returned by `bgp_get_last_error`.
 | EVPN VNIs | `bgp_evpn_vni_add_del` (originator; route-map keep / set / clear; encapsulation keep / VXLAN / MPLS, label), `bgp_evpn_l3vni_add_del`, `bgp_evpn_vni_dump` (with encapsulation, label, route and drop counts) |
 | EVPN policy | `bgp_evpn_route_map_rt_add_del` (AS2 / AS4 / IPv4 / wildcard RTs, import / export / both), `bgp_evpn_route_map_del`, `bgp_evpn_route_map_dump`, `bgp_evpn_set_import_policy`, `bgp_evpn_set_auto_rt`, `bgp_evpn_set_limits`, `bgp_evpn_set_dup_mac_detection`, `bgp_evpn_get_dup_mac_detection`, `bgp_evpn_dup_mac_dump`, `bgp_evpn_dup_mac_clear` |
 | Multihoming | `bgp_evpn_es_add_del`, `bgp_evpn_es_dump` (DF state, members), `bgp_evpn_es_set_df`, `bgp_evpn_es_df_dump` (DF algorithm) |
-| Our EVPN routes | `bgp_evpn_mac_ip_add_del`, `bgp_evpn_imet_add_del`, `bgp_evpn_prefix_add_del`, `bgp_evpn_prefix_add_del_v2` (IPv4 or IPv6, 2.7.0), `bgp_evpn_announce_bd` |
-| Routes (2.1.0) | `bgp_route_dump`: IPv4 and IPv6 paths with their attributes and state, by prefix, covered address and peer; or what a peer has from us, or sent before the filters |
+| Our EVPN routes | `bgp_evpn_mac_ip_add_del`, `bgp_evpn_imet_add_del`, `bgp_evpn_prefix_add_del`, `bgp_evpn_prefix_add_del_v2` (IPv4 or IPv6), `bgp_evpn_announce_bd` |
+| Routes | `bgp_route_dump`: IPv4 and IPv6 paths with their attributes and state, by prefix, covered address and peer; or what a peer has from us, or sent before the filters |
 | EVPN routes | `bgp_evpn_route_dump`: paths by VNI, bridge domain, type, MAC, IP, prefix, RD, route target, peer; received, ours or both. `bgp_evpn_rib_dump`: every received route |
 | EVPN state | `bgp_evpn_tunnel_dump`, `bgp_evpn_mac_dump`, `bgp_evpn_fib_prefix_dump` (what is programmed, by VNI or bridge domain), `bgp_evpn_dataplane_summary` (counts) |
-| Diagnostics (2.1.0) | `bgp_peer_stats_dump` (IPv6 and advertised counts, drops, BFD, timers, graceful restart, shutdown messages), `bgp_dampening_dump`, `bgp_rpki_vrp_dump`, `bgp_rpki_validate`, `bgp_get_memory`, `bgp_set_memory_trace`, `bgp_startup_config_dump` |
+| Diagnostics | `bgp_peer_stats_dump` (IPv6 and advertised counts, drops, BFD, timers, graceful restart, shutdown messages), `bgp_dampening_dump`, `bgp_rpki_vrp_dump`, `bgp_rpki_validate`, `bgp_get_memory`, `bgp_set_memory_trace`, `bgp_startup_config_dump` |
 | Events | `want_bgp_peer_state_change_events` → `bgp_peer_state_change_event`; `want_bgp_evpn_drop_events` → `bgp_evpn_drop_event` (first drop of an episode, then summaries at most every 10 s) |
-| 0.1.0 compatibility | `bgp_peer_add` (connects at once), `bgp_peer_dump`, `bgp_announce_evpn_mac_ip`, `bgp_announce_evpn_imet`. These are kept, and now use the same operations. |
+| Short forms | `bgp_peer_add` (connects at once), `bgp_peer_dump`, `bgp_announce_evpn_mac_ip`, `bgp_announce_evpn_imet`. The same operations, with fewer fields. |
 
 Field naming follows VPP conventions:
 - Set messages carry the full state (for example `bgp_evpn_set_auto_rt`,

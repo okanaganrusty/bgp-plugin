@@ -177,7 +177,7 @@ class TestBGPIpv6(VppState, VppTestCase):
         self.assertEqual([str(x.remote_addr) for x in o], [a.ip])
         d = {str(p.remote_addr): p for p in self.vapi.bgp_peer_v2_dump()}
         self.assertEqual(set(d), {v[0] for v in self.PEERS.values()})
-        # The 0.1.0 dump has IPv4 addresses only
+        # bgp_peer_dump has IPv4 addresses only
         self.assertEqual([str(p.remote_addr) for p in self.vapi.bgp_peer_dump()],
                          [self.PEERS["c"][0]])
         self.add6("a", P6)

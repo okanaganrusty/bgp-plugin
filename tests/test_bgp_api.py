@@ -336,7 +336,7 @@ class TestBGPApi(VppTestCase):
         self._expect_error(self.vapi.bgp_withdraw_prefix, "not announced",
                            prefix="10.50.0.0/16")
 
-    # ---- 1.3.0: every setting of the CLI ----------------------------------
+    # ---- every setting of the CLI -----------------------------------------
     def _add_peer(self):
         self.vapi.bgp_peer_add_v2(remote_addr=PEER, remote_as=65001,
                                   mode=MODE_PASSIVE, hold_time=90,
