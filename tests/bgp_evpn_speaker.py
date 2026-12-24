@@ -775,11 +775,11 @@ class Speaker:
         if as_path and isinstance(as_path[-1], (list, tuple)):
             as_path, as_set = tuple(as_path[:-1]), tuple(as_path[-1])
         def one(t, asns, w):
-            if not asns:
-                return b""
-            return struct.pack("!BB", t, len(asns)) + b"".join(
-                (x if w == 4 or x <= 0xFFFF else 23456).to_bytes(w, "big")
-                for x in asns)
+            return b"".join(  # at most 255 ASNs in a segment
+                struct.pack("!BB", t, len(asns[i:i + 255])) + b"".join(
+                    (x if w == 4 or x <= 0xFFFF else 23456).to_bytes(w, "big")
+                    for x in asns[i:i + 255])
+                for i in range(0, len(asns), 255))
         def seg(w):
             return one(3, confed, w) + one(2, as_path, w) + \
                 one(1, as_set, w)

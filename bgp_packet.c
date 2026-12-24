@@ -534,14 +534,15 @@ bgp_parse_as_segments (u8 *v, u32 len, u8 width, u32 **seq, u32 **set,
 
 /* An AS_PATH or AS4_PATH attribute: an AS_CONFED_SEQUENCE (if confed has
  * any) then an AS_SEQUENCE (if seq has any). width 2 writes AS_TRANS for
- * an AS above 65535. At most 255 ASNs per segment. */
+ * an AS above 65535. A segment has at most 255 ASNs: more go into another one
+ * of the same type (RFC 4271 5.1.2). A path too long for the attribute's length
+ * is too long for any UPDATE: bgp_update_fits. */
 static u32
 bgp_put_as_segments (u8 *buffer, u32 offset, u8 flags, u8 type, u32 *confed,
 		     u32 *seq, u8 width)
 {
-  u32 nc = clib_min (vec_len (confed), 255), ns = clib_min (vec_len (seq), 255);
-  u32 len = (nc ? 2 + width * nc : 0) + (ns ? 2 + width * ns : 0);
-  u32 *segs[2] = { confed, seq }, n[2] = { nc, ns };
+  u32 *segs[2] = { confed, seq }, n[2] = { vec_len (confed), vec_len (seq) };
+  u32 len = width * (n[0] + n[1]) + 2 * ((n[0] + 254) / 255 + (n[1] + 254) / 255);
 
   if (len > 255)
     flags |= BGP_ATTR_FLAG_EXTENDED;
@@ -556,13 +557,14 @@ bgp_put_as_segments (u8 *buffer, u32 offset, u8 flags, u8 type, u32 *confed,
     buffer[offset++] = len;
   for (int g = 0; g < 2; g++)
     {
-      if (!n[g])
-	continue;
-      buffer[offset++] = g ? 0x02 /* AS_SEQUENCE */ : 0x03 /* CONFED */;
-      buffer[offset++] = (u8) n[g];
       for (u32 i = 0; i < n[g]; i++)
 	{
 	  u32 as = segs[g][i];
+	  if (i % 255 == 0)
+	    {
+	      buffer[offset++] = g ? 0x02 /* AS_SEQUENCE */ : 0x03 /* CONFED */;
+	      buffer[offset++] = (u8) clib_min (n[g] - i, 255);
+	    }
 	  if (width == 4)
 	    {
 	      *(u32 *) (buffer + offset) = clib_host_to_net_u32 (as);
@@ -621,7 +623,7 @@ bgp_put_as_path_confed (bgp_session_t *session, u8 *buffer, u32 offset,
   int ibgp = bgp_session_is_ibgp (session);
   int cpeer = bgp_session_is_confed (session);
   static u32 *cs, *seq; /* main thread only */
-  u32 i, n_path = clib_min (vec_len (path), 254);
+  u32 i, n_path = vec_len (path);
   u8 big = 0;
 
   vec_reset_length (cs);
@@ -776,19 +778,21 @@ bgp_put_ipv4_nlri (bgp_session_t *session, u8 *buffer, u32 offset,
 }
 
 /* A buffer to build an UPDATE in: room for the longest one we can make, with
- * these pass-on attributes (the route-policy's communities included; no other
- * part grows without a limit). Without them: two AS_PATH segments of 255 ASNs
- * and AS4_PATH (3100), 255 route targets (2044), the rest (under 500). It can
- * be longer than the peer takes: bgp_update_fits. Main thread only, valid
- * until the next call. */
+ * these pass-on attributes (the route-policy's communities included) and n_as
+ * ASNs in the route's path; no other part grows without a limit. An ASN takes 4
+ * octets, or 2 in AS_PATH and 4 in AS4_PATH, and its segments' headers less
+ * than 1. The rest: the ASNs we add, 255 route targets (2044), under 500 more.
+ * It can be longer than the peer takes: bgp_update_fits. Main thread only,
+ * valid until the next call. */
 #define BGP_UPDATE_BUFFER_FIXED 8192
 
 static u8 *
-bgp_update_buffer (u8 *pass_attrs)
+bgp_update_buffer (u8 *pass_attrs, u32 n_as)
 {
   static u8 *buffer;
 
-  vec_validate (buffer, BGP_UPDATE_BUFFER_FIXED + vec_len (pass_attrs));
+  vec_validate (buffer,
+		BGP_UPDATE_BUFFER_FIXED + vec_len (pass_attrs) + 7 * n_as);
   return buffer;
 }
 
@@ -849,7 +853,7 @@ bgp_send_update_announce (bgp_session_t *session, bgp_prefix_t *prefix)
 		       &pr))
     return;
 
-  u8 *buffer = bgp_update_buffer (pr.pass_attrs);
+  u8 *buffer = bgp_update_buffer (pr.pass_attrs, vec_len (pr.as_path));
   u32 offset = BGP_UPDATE_ATTRS, attrs_end;
 
   /* Only to peers that negotiated IPv4 unicast. */
@@ -3378,7 +3382,7 @@ bgp_send_aggregate_announce (bgp_session_t *session, bgp_aggregate_t *a)
       bgp_ipv4_is_own (&a->prefix, a->len, session) ||
       !bgp_policy_out (session, &a->prefix, a->len, 0, 0, &pr))
     return;
-  buffer = bgp_update_buffer (pr.pass_attrs);
+  buffer = bgp_update_buffer (pr.pass_attrs, vec_len (pr.as_path));
   offset = bgp_put_origin (buffer, offset, 0 /* IGP */);
   offset = bgp_put_as_path_local_pref (session, buffer, offset, pr.as_path,
 				       pr.lp_set ? (i64) pr.local_pref : -1);
@@ -3483,7 +3487,8 @@ bgp_send_ipv6_announce (bgp_session_t *s, bgp_rib6_path_t *p,
 			bgp_policy_route_t *r, u32 path_id)
 {
   u8 ap = s->addpath_tx_ipv6 ? 4 : 0;
-  u8 *buffer = bgp_update_buffer (r->pass_attrs);
+  u8 *buffer = bgp_update_buffer (r->pass_attrs, vec_len (p->as_path) +
+						   vec_len (r->as_path));
   u32 offset = BGP_UPDATE_ATTRS;
   ip6_address_t nh;
   u8 bytes = (p->len + 7) / 8;
@@ -3719,7 +3724,8 @@ bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
   if (!session->mp_reach_ipv4_unicast ||
       !bgp_policy_out_entry (session, entry, &pr))
     return;
-  buffer = bgp_update_buffer (pr.pass_attrs);
+  buffer = bgp_update_buffer (pr.pass_attrs, vec_len (entry->as_path) +
+					       vec_len (pr.as_path));
 
   offset = bgp_put_origin (buffer, offset, entry->origin);
 

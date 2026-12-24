@@ -3009,6 +3009,32 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: "RPKI: 1 VRPs" in cli("show bgp rpki"), 30,
                       "not loaded again")
 
+    def test_79_long_as_paths(self):
+        """An AS_PATH over 255 ASNs goes on complete, in segments of at most
+        255 (RFC 4271 5.1.2): to eBGP with our AS in front, to iBGP as it is,
+        to a 2-octet peer with an AS4_PATH; IPv4 and IPv6."""
+        cli = self.vapi.cli
+        self.v6_setup()
+        for n in "bcd":
+            self.addCleanup(self.reset_peer, n, True, mp=["evpn", "ipv4"])
+            self.addCleanup(cli, f"bgp peer ipv6-unicast {self.s[n].ip} off")
+            cli(f"bgp peer ipv6-unicast {self.s[n].ip} on")
+            self.reset_peer(n, n != "c", mp=["evpn", "ipv4", "ipv6"])
+        p, p6 = "100.179.0.0/16", "2001:db8:79::/48"
+        self.addCleanup(self.s["b"].cmd, "ipv6", op="del", prefix=p6)
+        for length in (253, 254, 255, 256, 509, 510, 511, 600):
+            path = [65002] + [70000 + i for i in range(length - 1)]
+            self.announce(p, names="b", as_path=path)
+            self.s["b"].cmd("ipv6", op="add", prefix=p6, nexthop=self.V6["b"],
+                            as_path=path)
+            for n, want in (("a", [65000] + path), ("c", [65000] + path),
+                            ("d", path)):
+                self.wait_for(lambda: (self.s[n].route(p) or {}).get("as_path")
+                              == want, 20, lambda: f"{n}: {length} ASNs")
+                if n != "a":
+                    self.wait_for(lambda: (self.route6(n, p6) or {}).get(
+                        "as_path") == want, 20, lambda: f"{n}: {length}, IPv6")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
