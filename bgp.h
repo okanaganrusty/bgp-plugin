@@ -547,9 +547,10 @@ typedef struct
 
   /* RPKI-RTR cache (bgp_rpki.c) */
   u8 rtr_version, rtr_ver_seen, rtr_have_data, rtr_in_response;
+  u8 rtr_waiting; /* a query without an answer yet */
   u16 rtr_session_id;
   u32 rtr_serial, rtr_refresh, rtr_retry_int, rtr_expire;
-  f64 rtr_next_query, rtr_query_at, rtr_eod_at, rtr_down_at;
+  f64 rtr_next_query, rtr_query_at, rtr_eod_at;
   u32 rtr_reset_queries, rtr_serial_queries, rtr_notifies, rtr_eods;
   u32 rtr_v6_seen;
   mhash_t rtr_vrps; /* bgp_vrp_key_t -> 1 */

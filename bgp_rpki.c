@@ -247,6 +247,7 @@ rtr_send_query (bgp_tcpc_t *c)
     }
   c->rtr_query_at = vlib_time_now (vlib_get_main ());
   c->rtr_next_query = 0;
+  c->rtr_waiting = 1;
 }
 
 static void
@@ -270,6 +271,7 @@ bgp_rpki_up (bgp_tcpc_t *c)
   vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U:%u up (RTR v%u)",
 		   format_ip4_address, &c->addr, c->port, c->rtr_version);
   c->rtr_in_response = 0;
+  c->rtr_waiting = 0;
   rtr_send_query (c);
 }
 
@@ -279,7 +281,6 @@ bgp_rpki_down (bgp_tcpc_t *c)
   vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U:%u down",
 		   format_ip4_address, &c->addr, c->port);
   /* Its VRPs stay until expire */
-  c->rtr_down_at = vlib_time_now (vlib_get_main ());
 }
 
 static void
@@ -358,6 +359,7 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
       if (code == RTR_ERR_NO_DATA)
 	{
 	  /* No data yet: ask again after retry */
+	  c->rtr_waiting = 0;
 	  c->rtr_next_query =
 	    vlib_time_now (vlib_get_main ()) + c->rtr_retry_int;
 	  return 0;
@@ -390,6 +392,7 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
       break;
     case RTR_CACHE_RESP:
       c->rtr_in_response = 1;
+      c->rtr_waiting = 0;
       if (!c->rtr_have_data || sid != c->rtr_session_id)
 	{
 	  /* A full set follows (answer to a Reset Query) */
@@ -427,7 +430,10 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
       c->rtr_have_data = 1;
       c->rtr_eods++;
       c->rtr_eod_at = vlib_time_now (vlib_get_main ());
-      c->rtr_next_query = c->rtr_eod_at + c->rtr_refresh;
+      /* Before the data expires, whatever the cache says (RFC 8210 6: expire
+       * must be longer than refresh) */
+      c->rtr_next_query =
+	c->rtr_eod_at + clib_min (c->rtr_refresh, clib_max (c->rtr_expire / 2, 1));
       bgp_rpki_rebuild ();
       vlib_log_info (bm->log_class,
 		     "RPKI cache %U: serial %u, %lu VRPs (all caches: %u)",
@@ -469,22 +475,34 @@ bgp_rpki_rx (bgp_tcpc_t *c)
     vec_delete (c->rx, off, 0);
 }
 
+/* How long a query may go without an answer: the retry interval (RFC 8210 6),
+ * within reason */
+#define RTR_ANSWER_MIN 10
+#define RTR_ANSWER_MAX 60
+
 /* Once a second: the refresh / retry queries, and expiry */
 void
 bgp_rpki_tick (bgp_tcpc_t *c, f64 now)
 {
   if (c->state == BGP_TCPC_UP)
     {
-      if (!c->rtr_in_response && c->rtr_next_query &&
+      /* A cache that hangs keeps its connection: a new one, and until it has
+       * the data again the old data ages */
+      if (c->rtr_waiting &&
+	  now - c->rtr_query_at >
+	    clib_clamp (c->rtr_retry_int, RTR_ANSWER_MIN, RTR_ANSWER_MAX))
+	bgp_tcpc_drop (c, "no answer to a query");
+      else if (!c->rtr_in_response && c->rtr_next_query &&
 	  now >= c->rtr_next_query)
 	rtr_send_query (c);
       else if (c->rtr_in_response && now - c->rtr_query_at > 600)
 	bgp_tcpc_drop (c, "no End of Data in 600 s");
-      return;
     }
-  if (c->rtr_have_data && c->rtr_down_at &&
-      now - c->rtr_eod_at > c->rtr_expire)
+  if (c->rtr_have_data && now - c->rtr_eod_at > c->rtr_expire)
     {
+      /* An answer that is on its way changes the data that goes now */
+      if (c->state == BGP_TCPC_UP)
+	bgp_tcpc_drop (c, "data expired");
       vlib_log_warn (bgp_get_main ()->log_class,
 		     "RPKI cache %U: data expired (%u s)",
 		     format_ip4_address, &c->addr, c->rtr_expire);

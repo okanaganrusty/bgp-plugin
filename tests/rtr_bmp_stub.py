@@ -3,8 +3,9 @@ BGP plugin tests. Driven by bgp_evpn_speaker.py commands:
 
   rtr_start {port, vrps: [[prefix, len, maxlen, asn], ...], refuse_v1,
              (an IPv4 or IPv6 prefix)
-             refresh}
+             refresh, retry}
   rtr_set   {vrps, notify}     new VRP set: serial + 1, Serial Notify
+  rtr_hang  {on}               read, but don't answer
   rtr_raw   {data: hex}        send these octets to the clients
   rtr_state                    {clients, queries, serial, versions}
   bmp_start {port}
@@ -45,6 +46,8 @@ class RtrCache:
         self.history = {}  # serial -> (announced, withdrawn) to the next
         self.refuse_v1 = c.get("refuse_v1", False)
         self.refresh = c.get("refresh", 3600)
+        self.retry = c.get("retry", 600)
+        self.hang = False
         self.clients = []  # (sock, version)
         self.queries = []  # (type, version)
         self.srv = _listener(host, c.get("port", 3323))
@@ -70,7 +73,7 @@ class RtrCache:
         if ver == 0:
             return struct.pack("!BBHII", 0, 7, self.sid, 12, self.serial)
         return struct.pack("!BBHIIIII", ver, 7, self.sid, 24, self.serial,
-                           self.refresh, 600, 7200)
+                           self.refresh, self.retry, 7200)
 
     def serve(self, s):
         ver = None
@@ -81,6 +84,8 @@ class RtrCache:
                 body = _recv_exact(s, ln - 8) if ln > 8 else b""
                 with self.lock:
                     self.queries.append((t, v))
+                    if self.hang:
+                        continue
                     if v == 1 and self.refuse_v1:
                         txt = b"version 1 not supported"
                         s.sendall(struct.pack("!BBHIII", 0, 10, 4,

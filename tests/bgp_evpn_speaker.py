@@ -1237,6 +1237,9 @@ class Speaker:
             return {}
         if cmd == "rtr_set":
             return self.rtr.set(c)
+        if cmd == "rtr_hang":
+            self.rtr.hang = c["on"]
+            return {}
         if cmd == "rtr_raw":
             return self.rtr.raw(c)
         if cmd == "rtr_state":

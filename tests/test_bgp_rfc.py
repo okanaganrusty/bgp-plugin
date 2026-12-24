@@ -2983,6 +2983,32 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: not es_routes(), 20, "ES routes not withdrawn")
         self.assertFalse(filtered(i))
 
+    def test_78_rtr_cache_hangs(self):
+        """An RPKI cache that keeps its connection but does not answer: a new
+        connection, again and again; its data goes when it expires, and is
+        back when the cache answers."""
+        cli, b = self.vapi.cli, self.s["b"]
+        b.cmd("rtr_start", port=3327, vrps=[["100.107.0.0", 16, 24, 65002]],
+              refresh=1, retry=1, refuse_v1=True)
+        self.addCleanup(cli, f"bgp rpki cache {b.ip} del")
+        # Version 0 has no intervals: ours are used
+        cli(f"bgp rpki cache {b.ip} port 3327 refresh 2 retry 1 expire 18")
+        self.wait_for(lambda: "RPKI: 1 VRPs" in cli("show bgp rpki"), 20,
+                      "VRPs not loaded")
+        time.sleep(3)  # refreshed: no expiry while the cache answers
+        b.cmd("rtr_hang", on=True)
+        n = len(b.cmd("rtr_state")["queries"])
+        self.wait_for(lambda: re.search(r"/ [1-9]\d* down", cli("show bgp rpki")),
+                      20, "the connection was kept")
+        self.assertIn("RPKI: 1 VRPs", cli("show bgp rpki"), "expired too soon")
+        self.wait_for(lambda: "RPKI: 0 VRPs" in cli("show bgp rpki"), 20,
+                      "the data did not expire")
+        self.assertGreaterEqual(len(b.cmd("rtr_state")["queries"]), n + 2,
+                                "not asked again")
+        b.cmd("rtr_hang", on=False)
+        self.wait_for(lambda: "RPKI: 1 VRPs" in cli("show bgp rpki"), 30,
+                      "not loaded again")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

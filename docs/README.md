@@ -1823,7 +1823,8 @@ penalty is below `reuse`. `show bgp dampening`, `clear bgp dampening`.
 
 **RPKI origin validation (RFC 6811, RFC 8210).** `bgp rpki cache <ip>
 [port <n>]` (default 323) connects to an RPKI-RTR cache: version 1, or 0
-when the cache refuses 1; Serial Notify, refresh, retry and expire are
+when the cache refuses 1; Serial Notify, refresh, retry and expire (also of a
+cache that keeps its connection but does not answer) are
 handled, and IPv4 and IPv6 Prefix PDUs are used. `bgp rpki roa <prefix>/<len>
 max-length <n> origin-as <asn>` adds a static ROA, IPv4 or IPv6. Each IPv4
 and IPv6 path gets a state: valid (flag `R`), invalid (`I`) or
