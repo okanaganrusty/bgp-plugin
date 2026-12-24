@@ -314,7 +314,7 @@ bgp_send_keepalive (bgp_session_t *session)
   /* KEEPALIVE is just a header */
   bgp_build_header (buffer, BGP_HEADER_LEN, BGP_MSG_KEEPALIVE);
 
-  vlib_log_info (bgp_get_main ()->log_class, "Sending BGP KEEPALIVE to %U",
+  vlib_log_debug (bgp_get_main ()->log_class, "Sending BGP KEEPALIVE to %U",
           format_bgp_addr, &session->remote_addr);
 
   bgp_send_message (session, buffer, BGP_HEADER_LEN);
@@ -903,7 +903,7 @@ bgp_send_update_announce (bgp_session_t *session, bgp_prefix_t *prefix)
                             (prefix->origin == 1) ? "EGP" :
                             (prefix->origin == 2) ? "Incomplete" : "Unknown";
 
-  vlib_log_info (bgp_get_main ()->log_class,
+  vlib_log_debug (bgp_get_main ()->log_class,
 		 "BGP UPDATE ANNOUNCEMENT to %U: NLRI %U/%u via %U (AS=%u, origin=%s)",
           format_bgp_addr, &session->remote_addr,
           format_ip4_address, &prefix->prefix, prefix->prefix_len,
@@ -1130,7 +1130,7 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
   msg_len = clib_net_to_host_u16 (*(u16 *)(data + 16));
   type = data[18];
 
-  vlib_log_info (bgp_get_main ()->log_class, "Received BGP message type %u length %u from %U",
+  vlib_log_debug (bgp_get_main ()->log_class, "Received BGP message type %u length %u from %U",
           type, msg_len, format_bgp_addr, &session->remote_addr);
 
   /* FSM check: a message the current state does
@@ -1314,7 +1314,7 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
 
     case BGP_MSG_KEEPALIVE:
       {
-        vlib_log_info (bgp_get_main ()->log_class, "Received KEEPALIVE from %U",
+        vlib_log_debug (bgp_get_main ()->log_class, "Received KEEPALIVE from %U",
                 format_bgp_addr, &session->remote_addr);
 
         if (session->state == BGP_STATE_OPEN_CONFIRM)
@@ -1326,7 +1326,7 @@ bgp_parse_message (bgp_session_t *session, u8 *data, u32 len)
 
     case BGP_MSG_UPDATE:
       {
-        vlib_log_info (bgp_get_main ()->log_class, "Received UPDATE from %U",
+        vlib_log_debug (bgp_get_main ()->log_class, "Received UPDATE from %U",
                 format_bgp_addr, &session->remote_addr);
 	/* The peer is Established too (BFD may start, bgp_bfd.c) */
 	session->rx_update_seen = 1;
@@ -1971,7 +1971,7 @@ bgp_send_evpn_update_announce (bgp_session_t *session, bgp_evpn_route_t *route)
   buffer[mp - 1] = offset - mp;
   bgp_update_send (session, buffer, offset, offset);
 
-  vlib_log_info (bgp_get_main ()->log_class, "Sent EVPN UPDATE (type %u) to %U",
+  vlib_log_debug (bgp_get_main ()->log_class, "Sent EVPN UPDATE (type %u) to %U",
 		 route->route_type, format_bgp_addr, &session->remote_addr);
 }
 
@@ -1999,7 +1999,7 @@ bgp_send_evpn_update_withdraw (bgp_session_t *session, bgp_evpn_route_t *route)
   buffer[mp - 1] = offset - mp;
   bgp_update_send (session, buffer, offset, offset);
 
-  vlib_log_info (bgp_get_main ()->log_class,
+  vlib_log_debug (bgp_get_main ()->log_class,
 		 "Sent EVPN UPDATE (withdraw type %u) to %U",
 		 route->route_type, format_bgp_addr, &session->remote_addr);
 }
@@ -2316,7 +2316,7 @@ bgp_ipv4_withdraw_nlri (bgp_session_t *session, bgp_peer_config_t *peer,
 				path_id) == 0)
         {
           bgp_damp_event (session, &prefix, prefix_len, 1000);
-          vlib_log_info (bm->log_class, "Withdrawn route from peer %U: %U/%u",
+          vlib_log_debug (bm->log_class, "Withdrawn route from peer %U: %U/%u",
                   format_bgp_addr, &session->remote_addr,
                   format_ip4_address, &prefix, prefix_len);
         }
@@ -3099,7 +3099,7 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 	  }
 	bgp_evpn_rib_resolve (e);
 
-	vlib_log_info (bm->log_class,
+	vlib_log_debug (bm->log_class,
 		       "EVPN: received type %u from %U path-id %u VNI %u VTEP %U",
 		       e->key.route_type, format_bgp_addr,
 		       &session->remote_addr, e->key.path_id, e->vni,
@@ -3260,7 +3260,7 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
   	}
 
         /* Into the RIB; the FIB and the other peers follow the best path */
-        vlib_log_info (bm->log_class, "Route from peer %U: %U/%u via %U",
+        vlib_log_debug (bm->log_class, "Route from peer %U: %U/%u via %U",
   		     format_bgp_addr, &session->remote_addr,
   		     format_ip4_address, &prefix, prefix_len, format_ip4_address,
   		     &next_hop);
@@ -3782,7 +3782,7 @@ bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
 
   bgp_update_send (session, buffer, attrs_end, offset);
 
-  vlib_log_info (bgp_get_main ()->log_class, "Sent UPDATE for %U/%u to %U",
+  vlib_log_debug (bgp_get_main ()->log_class, "Sent UPDATE for %U/%u to %U",
 		 format_ip4_address, &entry->prefix, entry->prefix_len,
 		 format_bgp_addr, &session->remote_addr);
 }

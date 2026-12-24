@@ -775,7 +775,7 @@ bgp_evpn_mac_remove (bgp_evpn_remote_mac_t *m)
 	m->sw_if_index)
     l2fib_del_entry (m->mac, m->bd_index, m->sw_if_index);
 
-  vlib_log_info (bm->log_class, "EVPN: removed MAC %U VNI %u",
+  vlib_log_debug (bm->log_class, "EVPN: removed MAC %U VNI %u",
 		 format_ethernet_address, m->mac, m->vni);
 
   bgp_evpn_l2_key_t k = bgp_evpn_l2_key (m->vni, m->mac, 0, 0);
@@ -1005,7 +1005,7 @@ bgp_evpn_recompute_mac (u32 vni, const u8 *mac)
 	      bgp_evpn_vtep_gc (old);
 	    }
 	}
-      vlib_log_info (bm->log_class, "EVPN: moved MAC %U VNI %u -> %U%s",
+      vlib_log_debug (bm->log_class, "EVPN: moved MAC %U VNI %u -> %U%s",
 		     format_ethernet_address, mac, vni, format_ip4_address,
 		     &vtep, local ? " (local ES)" : "");
       return;
@@ -1030,7 +1030,7 @@ bgp_evpn_recompute_mac (u32 vni, const u8 *mac)
   mhash_set (&bm->evpn_mac_by_key, &k, m - bm->evpn_remote_macs, 0);
   bgp_evpn_mac_ips_sync (m, map);
 
-  vlib_log_info (bm->log_class, "EVPN: installed MAC %U VNI %u -> %U%s",
+  vlib_log_debug (bm->log_class, "EVPN: installed MAC %U VNI %u -> %U%s",
 		 format_ethernet_address, mac, vni, format_ip4_address, &vtep,
 		 local ? " (local ES)" : "");
 }
@@ -1303,7 +1303,7 @@ bgp_evpn_recompute_prefix (u32 vni, const u8 *prefix, u8 ip_len, u8 len)
   if (p && !vec_len (p->nhs))
     bgp_evpn_prefix_remove (p);
   else if (p)
-    vlib_log_info (bm->log_class, "EVPN: prefix %U/%u L3VNI %u via %u next hop(s)",
+    vlib_log_debug (bm->log_class, "EVPN: prefix %U/%u L3VNI %u via %u next hop(s)",
 		   format_ip46_address, &p->prefix,
 		   is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, len, vni,
 		   vec_len (p->nhs));
@@ -2141,7 +2141,7 @@ bgp_l2_mac_scan_cb (BVT (clib_bihash_kv) * kvp, void *arg)
   bgp_evpn_local_route_fill (route, map, mac, lm);
   bgp_evpn_send_all (route, 0);
 
-  vlib_log_info (bm->log_class,
+  vlib_log_debug (bm->log_class,
 		 "EVPN: %s MAC %U on %U (BD %u, VNI %u, seq %u)",
 		 is_static ? "static" : "learned", format_ethernet_address, mac,
 		 format_vnet_sw_if_index_name, vnet_get_main (), sw_if_index,
@@ -2181,7 +2181,7 @@ bgp_l2_mac_scan (vlib_main_t *vm)
       if (lm && lm->epoch == bm->evpn_scan_epoch)
 	continue;
 
-      vlib_log_info (bm->log_class, "EVPN: local MAC %U VNI %u gone: withdrawing",
+      vlib_log_debug (bm->log_class, "EVPN: local MAC %U VNI %u gone: withdrawing",
 		     format_ethernet_address, r->mac_ip.mac_addr, r->mac_ip.vni);
       bgp_evpn_send_all (r, 1);
       if (lm)

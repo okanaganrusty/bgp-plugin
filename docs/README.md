@@ -946,6 +946,10 @@ class `bgp/limits`, followed by at most one summary every 10 s while drops
 continue. Send it to syslog with
 `logging { default-syslog-log-level warn }`.
 
+**Log levels** (class `bgp`): sessions, tunnels, capabilities and errors are
+logged at `info` and above; each message, route and MAC at `debug` only
+(`set logging class bgp level debug`).
+
 ## Configuration reference
 
 For a worked example see the [Configuration guide](#configuration-guide).

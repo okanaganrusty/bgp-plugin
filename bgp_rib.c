@@ -711,7 +711,7 @@ bgp_rib_fib_sync (bgp_rib_prefix_t *rp, u32 fib_index, u32 *use)
       bgp_mem_pop_heap (oldheap);
       vec_del1 (rp->fibs, cur - rp->fibs);
       bm->rib_table.n_fib_installed--;
-      vlib_log_info (bm->log_class, "FIB: removed %U/%u from table %u",
+      vlib_log_debug (bm->log_class, "FIB: removed %U/%u from table %u",
 		     format_ip4_address, &rp->prefix, rp->prefix_len,
 		     fib_table_get_table_id (fib_index, FIB_PROTOCOL_IP4));
       return;
@@ -767,7 +767,7 @@ bgp_rib_fib_sync (bgp_rib_prefix_t *rp, u32 fib_index, u32 *use)
 			  FIB_ENTRY_FLAG_NONE, paths);
   bgp_main_thread_unlock ();
   vec_free (paths);
-  vlib_log_info (bm->log_class, "FIB: %U/%u via %U%s in table %u (%u path(s) "
+  vlib_log_debug (bm->log_class, "FIB: %U/%u via %U%s in table %u (%u path(s) "
 				"in the RIB, %u in the FIB)",
 		 format_ip4_address, &rp->prefix, rp->prefix_len,
 		 format_ip46_address, &nhs[0], IP46_TYPE_ANY,
