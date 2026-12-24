@@ -329,6 +329,8 @@ class TestBGPAuth(MultiSpeakerTopology, VppTestCase):
             for kw, ok in (({"md5": "n3w"}, False), ({}, True)):
                 r = f.cmd("connect", peer=self.VPP_IP, within=3, **kw)
                 self.assertEqual(r["connected"], ok, kw)
+            # The neighbor is made after the connection: first there, then gone
+            self.wait_for(lambda: f.ip in self.cli("show bgp peers"), 10)
             f.cmd("close")
             self.wait_for(lambda: f.ip not in self.cli("show bgp peers"), 20)
         finally:

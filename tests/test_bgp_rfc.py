@@ -395,7 +395,9 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
 
         a.cmd("config", refuse=True)     # a goes away and stays away
         a.cmd("close")
-        self.wait_for(lambda: "long-lived" in cli(f"show bgp peer {a.ip}"),
+        # Not the "Peer long-lived" line, which is there before that
+        self.wait_for(lambda: re.search("Keeping stale routes:.* long-lived",
+                                        cli(f"show bgp peer {a.ip}")),
                       15, "not long-lived after the restart time")
         self.assertIn("L", self.paths(both).get("a", ""))
         self.assertIn("B", self.paths(both).get("c", ""),
