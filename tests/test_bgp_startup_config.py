@@ -331,7 +331,9 @@ class TestBGPStartupConfigGate(VppTestCase):
                 ("community-list A { seq 10 permit nonsense }", "nonsense"),
                 ("rpki { roa 10.0.0.0/24 origin-as 1 max-length 8 }", "rpki"),
                 ("peer 10.0.0.1 { remote-as 1 in nonsense A }", "nonsense"),
-                ("ipv6-unicast { network 10.0.0.0/8 }", "ipv6-unicast")):
+                ("ipv6-unicast { network 10.0.0.0/8 }", "ipv6-unicast"),
+                ("evpn { es 00:01:02:03:04:05:06:07:08:09 { interface loop0 "
+                 "df-preference 200 } }", "df-preference needs df-algorithm")):
             with tempfile.TemporaryDirectory() as d:
                 r = subprocess.run(
                     [config.vpp, "unix", "{", "nodaemon", "runtime-dir", d,
