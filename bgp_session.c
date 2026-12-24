@@ -139,6 +139,9 @@ static int
 bgp_if_address (u32 sw_if_index, u8 is_ip4, ip46_address_t *a)
 {
   ip46_address_reset (a);
+  /* VPP's functions below need one that exists */
+  if (!vnet_get_sw_interface_or_null (vnet_get_main (), sw_if_index))
+    return 0;
   if (is_ip4)
     {
       ip4_address_t *a4 = ip4_interface_first_address (&ip4_main, sw_if_index, 0);
@@ -185,6 +188,8 @@ u8 *
 format_bgp_source (u8 *s, va_list *args)
 {
   bgp_source_t *src = va_arg (*args, bgp_source_t *);
+  if (ip46_address_is_zero (&src->addr) && src->sw_if_index == BGP_SOURCE_DELETED)
+    return format (s, "a deleted interface");
   return ip46_address_is_zero (&src->addr) ?
 	   format (s, "%U", format_vnet_sw_if_index_name, vnet_get_main (),
 		   src->sw_if_index) :
@@ -254,6 +259,44 @@ bgp_source_tick (void)
 	session->state == BGP_STATE_ESTABLISHED)
       bgp_session_refresh_source (session);
 }
+
+/* An interface is about to be deleted: no peer has it as update-source any
+ * more, no VNI as originator (the router-id is used then). A peer keeps its
+ * session until the hold time ends, and does not connect from another
+ * address in its place. Main thread, workers stopped. */
+static clib_error_t *
+bgp_source_interface_add_del (vnet_main_t *vnm, u32 sw_if_index, u32 is_add)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_vni_bd_map_t *map;
+  bgp_peer_config_t *peer;
+  bgp_session_t *session;
+
+  if (is_add)
+    return 0;
+  vec_foreach (peer, bm->peers)
+    if (peer->update_source.sw_if_index == sw_if_index)
+      {
+	peer->update_source.sw_if_index = BGP_SOURCE_DELETED;
+	if ((session = bgp_session_find_by_peer (&peer->remote_addr)))
+	  session->update_source = peer->update_source;
+	vlib_log_warn (bm->log_class,
+		       "Peer %U: its update-source interface was deleted",
+		       format_bgp_addr, &peer->remote_addr);
+      }
+  vec_foreach (map, bm->vni_bd_maps)
+    if (map->originating_if_index == sw_if_index)
+      {
+	map->originating_if_index = ~0;
+	vlib_log_warn (bm->log_class,
+		       "EVPN: VNI %u: its originator interface was deleted, "
+		       "the router-id is used",
+		       map->vni);
+      }
+  return 0;
+}
+
+VNET_SW_INTERFACE_ADD_DEL_FUNCTION (bgp_source_interface_add_del);
 
 /* The session runs over a connection from this address */
 void

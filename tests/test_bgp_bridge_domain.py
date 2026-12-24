@@ -351,6 +351,37 @@ class TestBGPBridgeDomain(SpeakerTopology, VppTestCase):
         self.wait_for(evi, 5, "per-EVI route not announced again")
         self.wait_for(lambda: self.n_dp(VNI) == (2, 2, 1), 5, "not programmed")
 
+    def test_08b_originator_deleted(self):
+        """The interface that gives a VNI its originator address is deleted:
+        the router-id goes in its place, and the next interface, with the
+        same index, is not taken for it."""
+        vni, bd = 9808, 988
+        cli = self.vapi.cli
+        loop = lambda: cli("create loopback interface").strip()
+        index = lambda n: [i.sw_if_index for i in self.vapi.sw_interface_dump()
+                           if i.interface_name == n][0]
+        origin = lambda: [v.originator_sw_if_index for v in
+                          self.vapi.bgp_evpn_vni_dump() if v.vni == vni]
+        self.bd(bd)
+        self.addCleanup(self.bd, bd, 0)
+        lo = loop()
+        old = index(lo)
+        cli(f"set interface ip address {lo} 10.98.8.1/32")
+        cli(f"bgp l2vpn evpn vni {vni} bd {bd} originator {lo}")
+        self.addCleanup(cli, f"bgp l2vpn evpn vni {vni} bd {bd} del")
+        self.assertEqual(origin(), [old])
+        cli(f"delete loopback interface intfc {lo}")
+        self.assertEqual(origin(), [0xFFFFFFFF])
+        cli(f"bgp l2vpn evpn announce bd {bd}")
+        new = loop()
+        self.addCleanup(cli, f"delete loopback interface intfc {new}")
+        self.assertEqual(index(new), old)
+        cli(f"set interface ip address {new} 10.98.8.2/32")
+        cli(f"bgp l2vpn evpn announce bd {bd}")
+        time.sleep(2.5)     # the once-a-second checks
+        self.assertEqual(origin(), [0xFFFFFFFF])
+        self.assertNotIn("10.98.8.", cli("show bgp l2vpn evpn"))
+
     def test_09_vni_before_bridge_domain(self):
         """A VNI and its routes configured before the bridge domain exists."""
         vni, bd = 5100, 510

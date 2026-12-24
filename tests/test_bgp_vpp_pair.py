@@ -679,6 +679,69 @@ class PairTests(VppPair):
         self.b.cli(f"ip route add {way}")
         self.wait_established()     # the other session is not concerned
 
+    def test_24_source_loopback_deleted(self):
+        """The loopback that is the update-source is deleted under a session:
+        VPP goes on (tcp_deleted_interface.patch), also with no route left for
+        the packets of the old connection. A new interface, which gets the
+        same index, is not taken for it."""
+        lo = {n: f"7.7.8.{n.n}" for n in self.nodes}
+        bgp = lambda n: n.cli(f"show bgp peer {lo[n.peer]}")
+        up = lambda n: "BGP state = Established" in bgp(n)
+        way = {n: f"{lo[n.peer]}/32 via {n.peer.ip4} memif1/0" for n in self.nodes}
+
+        def loopback(n, addr):
+            ifc = n.cli("create loopback interface").strip()
+            n.cli(f"set interface ip address {ifc} {addr}/32")
+            n.cli(f"set interface state {ifc} up")
+            index = [i.sw_if_index for i in n.vapi.sw_interface_dump()
+                     if i.interface_name == ifc]
+            return ifc, index[0]
+
+        ifc = {}
+        for n in self.nodes:
+            ifc[n] = loopback(n, lo[n])
+            n.cli(f"ip route add {way[n]}")
+            self.addCleanup(n.cli_quiet, f"ip route del {way[n]}")
+            n.cli(f"bgp peer add remote {lo[n.peer]} update-source {ifc[n][0]} "
+                  f"remote-as {n.peer.asn} mode {n.mode} hold-time 6 "
+                  "connect-retry 2")
+            self.addCleanup(n.cli_quiet, f"bgp peer delete {lo[n.peer]}")
+            n.cli(f"bgp peer enable {lo[n.peer]}")
+        self.a.cli(f"bgp peer connect {lo[self.b]}")
+        for n in self.nodes:
+            self.wait_for(lambda: up(n), 30, f"{n}: no session")
+
+        for n in self.nodes:
+            n.cli(f"delete loopback interface intfc {ifc[n][0]}")
+            n.cli(f"ip route del {way[n]}")
+        for n in self.nodes:
+            self.wait_for(lambda: not up(n), 20, f"{n}: session still up")
+        time.sleep(3)       # the once-a-second check, retransmissions
+        self.wait_established()
+        for n in self.nodes:
+            self.assertIn("update-source a deleted interface (no address)", bgp(n))
+            o, = [o for o in n.vapi.bgp_peer_options_dump()
+                  if str(o.remote_addr) == lo[n.peer]]
+            self.assertEqual(o.update_source_sw_if_index, 0xFFFFFFFE)
+
+        # The index is used again, by an interface with another address
+        for n in self.nodes:
+            new, index = loopback(n, f"7.7.9.{n.n}")
+            self.addCleanup(n.cli, f"delete loopback interface intfc {new}")
+            self.assertEqual(index, ifc[n][1], "index not used again")
+            n.cli(f"ip route add {way[n]}")
+        time.sleep(3)
+        for n in self.nodes:
+            self.assertIn("update-source a deleted interface (no address)", bgp(n))
+            self.assertFalse(up(n))
+            # Its successor, once the configuration says so
+            n.cli(f"set interface ip address {new} {lo[n]}/32")
+            n.cli(f"set interface ip address del {new} 7.7.9.{n.n}/32")
+            n.cli(f"bgp peer set {lo[n.peer]} update-source {new}")
+        self.a.cli(f"bgp peer connect {lo[self.b]}")
+        for n in self.nodes:
+            self.wait_for(lambda: up(n), 40, f"{n}: no session from the new one")
+
 
 class TestBGPVppPairEbgp(PairTests, VppTestCase):
     """Two VPPs peering over eBGP"""

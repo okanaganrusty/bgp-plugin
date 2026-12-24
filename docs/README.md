@@ -182,6 +182,7 @@ what each one is for, and what you lose without it.
 | `adj_l2_rewrite_headroom.patch` | VPP bug fix: the L2 rewrite and midchain nodes write past the buffer headroom when a packet loops through tunnel encapsulation. With it, such a packet is dropped. | A forwarding loop through tunnels (for example a misconfiguration) **can crash VPP**: an assertion in a debug build, a fault later in a release build. More likely with many VXLAN and MPLS tunnels. |
 | `adj_delegate_walk_reentry.patch` | VPP bug fix: a change of a BFD session could walk the FIB without end. | With EVPN over MPLS and BFD to the same neighbor, **VPP's main thread hangs** when the BFD session goes down or is deleted. |
 | `bfd_admin_down_forwarding.patch` | VPP fix: BFD that is turned off (AdminDown, here or at the peer) no longer blocks the neighbor (RFC 5882 3.2). | `bgp peer bfd <ip> off` stops traffic to the peer for about 3 s. |
+| `tcp_deleted_interface.patch` | VPP bug fix: a TCP connection kept the index of the interface it was accepted on, also after that was deleted. | Deleting a loopback that BGP sessions use can **crash VPP** (debug builds abort), or count drops on another interface. |
 | `l2fib_learn_count_warning.patch` | Removes a VPP warning that is logged on almost every learned MAC when MAC events are on (the counts it warns about are corrected by the next scan). | Log noise only. |
 | `l2fib_export_entry_api.patch` | Exports the L2 FIB entry API (`l2fib_main`, `l2fib_add_entry`, `l2fib_del_entry`). | Nothing on 26.10, where libvnet exports every symbol. |
 
@@ -2004,6 +2005,11 @@ vpp# bgp peer set 10.255.0.2 update-source none    # back to the default
   `update_source_sw_if_index`, where ~0 clears it).
 - **Startup config:** `update-source loop0` in the peer stanza waits for
   loop0 to exist.
+- **Interface deleted:** the session ends when the hold time does, and VPP
+  does not connect from another address: "Source: update-source a deleted
+  interface (no address)". A new interface is not taken for the old one, even
+  with the same name: set `update-source` again. A VNI whose `originator`
+  interface is deleted uses the router-id.
 
 `interface <if>` on `bgp peer add` is different: it binds the connection to
 that interface for the route lookup. It doesn't choose the source address.

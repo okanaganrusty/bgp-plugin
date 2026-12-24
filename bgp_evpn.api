@@ -419,7 +419,8 @@ autoendian define bgp_peer_options_dump
     @param mode - active or passive
     @param as_path_rejected - routes treated as withdrawn for an AS loop or
                               a wrong leftmost AS (cumulative)
-    @param update_source_sw_if_index - ~0: none, or an address is set
+    @param update_source_sw_if_index - ~0: none, or an address is set;
+                              0xfffffffe: the interface was deleted
     @param update_source_addr - zero: none, or an interface is set
     @param next_hop_self_ip4, next_hop_self_ip6 - on an established session:
                          our address as next hop of IPv4 and of IPv6 routes

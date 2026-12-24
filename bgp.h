@@ -674,9 +674,13 @@ typedef struct
  * family). It is the source of the session and our address as next hop. */
 typedef struct
 {
-  u32 sw_if_index;     /* ~0: none */
+  u32 sw_if_index;     /* ~0: none; or BGP_SOURCE_DELETED */
   ip46_address_t addr; /* when set, used in place of the interface */
 } bgp_source_t;
+
+/* The interface was deleted. Not its old index: VPP uses that again for the
+ * next new interface. */
+#define BGP_SOURCE_DELETED (~0 - 1)
 
 /* BGP Peer Configuration */
 typedef struct
