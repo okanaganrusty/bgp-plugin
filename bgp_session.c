@@ -1231,7 +1231,10 @@ bgp_accept_evt (void *arg)
 	  bgp_session_free (existing);
 	}
       if (!(session = bgp_session_alloc (BGP_THREAD_INDEX)))
-	goto done;
+	{
+	  bgp_xport_close_handle (e->handle);
+	  goto done;
+	}
     }
   bgp_session_apply_peer_config (session, peer);
   /* The accepted transport defines the local address actually in use. */
