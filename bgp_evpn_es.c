@@ -552,6 +552,54 @@ bgp_evpn_es_tick (f64 now)
     }
 }
 
+/* Take an attachment away; the caller refreshes the routes. Barrier held. */
+static void
+bgp_evpn_es_detach (bgp_evpn_es_t *es)
+{
+  bgp_main_t *bm = bgp_get_main ();
+
+  vnet_feature_enable_disable ("interface-output", "bgp-evpn-es-filter",
+			       es->sw_if_index, 0, 0, 0);
+  bm->evpn_es_by_sw_if_index[es->sw_if_index] = ~0;
+  vec_free (es->members);
+  vec_free (es->peer_tunnel);
+  pool_put (bm->evpn_es, es);
+}
+
+/* The routes and MACs that depend on the attachments of an ES */
+static void
+bgp_evpn_es_changed (const u8 *esi)
+{
+  bgp_evpn_es_refresh_local_routes ();
+  /* Type 4 import depends on local ESIs; MAC sync on attachments. */
+  bgp_evpn_l2_mark_esi (esi);
+  bgp_evpn_l2_resync_all ();
+}
+
+/* An interface is about to be deleted: its attachment goes with it. The index
+ * is reused: another interface must not become the port of the ES. */
+static clib_error_t *
+bgp_evpn_es_interface_add_del (vnet_main_t *vnm, u32 sw_if_index, u32 is_add)
+{
+  bgp_evpn_es_t *es;
+  u8 esi[10];
+
+  if (is_add || !(es = bgp_evpn_es_find_by_sw_if_index (sw_if_index)))
+    return 0;
+  clib_memcpy (esi, es->esi, 10);
+  vlib_log_warn (bgp_get_main ()->log_class,
+		 "EVPN ES %U: its interface %U was deleted, removed from the ES",
+		 format_bgp_esi, esi, format_vnet_sw_if_index_name, vnm,
+		 sw_if_index);
+  bgp_main_thread_lock ();
+  bgp_evpn_es_detach (es);
+  bgp_evpn_es_changed (esi);
+  bgp_main_thread_unlock ();
+  return 0;
+}
+
+VNET_SW_INTERFACE_ADD_DEL_FUNCTION (bgp_evpn_es_interface_add_del);
+
 /* ---- CLI ------------------------------------------------------------------ */
 
 /* bgp l2vpn evpn es <esi> interface <if> [single-active] [del] */
@@ -591,12 +639,7 @@ bgp_ctl_evpn_es (u8 is_add, u8 *esi, u32 sw_if_index, u8 single_active)
 	  bgp_main_thread_unlock ();
 	  return clib_error_return (0, "no such ES attachment");
 	}
-      vnet_feature_enable_disable ("interface-output", "bgp-evpn-es-filter",
-				   sw_if_index, 0, 0, 0);
-      bm->evpn_es_by_sw_if_index[sw_if_index] = ~0;
-      vec_free (es->members);
-      vec_free (es->peer_tunnel);
-      pool_put (bm->evpn_es, es);
+      bgp_evpn_es_detach (es);
     }
   else
     {
@@ -629,12 +672,8 @@ bgp_ctl_evpn_es (u8 is_add, u8 *esi, u32 sw_if_index, u8 single_active)
       es->df_hold_until = vlib_time_now (vlib_get_main ()) + BGP_EVPN_DF_WAIT;
     }
 
-  bgp_evpn_es_refresh_local_routes ();
+  bgp_evpn_es_changed (esi);
   bgp_main_thread_unlock ();
-
-  /* Type 4 import depends on local ESIs; MAC sync on attachments. */
-  bgp_evpn_l2_mark_esi (esi);
-  bgp_evpn_l2_resync_all ();
   return 0;
 }
 

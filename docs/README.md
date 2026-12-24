@@ -3395,7 +3395,9 @@ vpp# show bgp l2vpn evpn es
 
 - **Attachment:** the interface must be in a bridge domain mapped to a VNI.
   Configure the same ESI on several interfaces (for example one per VLAN
-  subinterface) to put the ES in several VNIs.
+  subinterface) to put the ES in several VNIs. Deleting the interface removes
+  its attachment, and withdraws the routes with the last one: attach a new
+  interface again.
 - **Routes advertised:**
   - Type 4 ES route, with the ES-Import RT taken from ESI bytes 1-6;
   - one per-ES A-D route, carrying the RT of every VNI on the ES and the ESI

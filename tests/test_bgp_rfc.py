@@ -2936,6 +2936,53 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         send("del", p, "2001:db8:76::1")
         self.wait_for(lambda: not self.paths6(p), 20, "not withdrawn")
 
+    def test_77_es_interface_deleted(self):
+        """The port of an Ethernet Segment is deleted: the attachment and its
+        routes go. A new interface with the same index is not in the ES until
+        it is attached, and then has the filter towards the CE."""
+        cli, b = self.vapi.cli, self.s["b"]
+        esi, vni, bd = "00:77:77:77:77:77:77:77:77:77", 7701, 771
+        cli(f"create bridge-domain {bd}")
+        self.addCleanup(self._cli_quiet, f"create bridge-domain {bd} del")
+        cli(f"bgp l2vpn evpn vni {vni} bd {bd}")
+        self.addCleanup(self._cli_quiet, f"bgp l2vpn evpn vni {vni} bd {bd} del")
+
+        def port():
+            i = cli("create loopback interface").strip()
+            self.addCleanup(self._cli_quiet, f"delete loopback interface intfc {i}")
+            cli(f"set interface state {i} up")
+            cli(f"set interface l2 bridge {i} {bd}")
+            return i, self.vapi.sw_interface_dump(name_filter=i,
+                                                  name_filter_valid=1)[0].sw_if_index
+        def es_routes():
+            return [r for r in b.cmd("received")["routes"]
+                    if r["afi"] == "evpn" and r["type"] in (1, 4)]
+        def filtered(i):
+            return "bgp-evpn-es-filter" in cli(f"show interface features {i}")
+
+        i, index = port()
+        cli(f"bgp l2vpn evpn es {esi} interface {i}")
+        self.wait_for(lambda: len(es_routes()) == 3, 20, "ES routes not sent")
+        self.assertTrue(filtered(i))
+        cli(f"delete loopback interface intfc {i}")
+        self.assertIn("None configured", cli("show bgp l2vpn evpn es"))
+        self.assertEqual(len(self.vapi.bgp_evpn_es_dump()), 0)
+        self.wait_for(lambda: not es_routes(), 20, "ES routes not withdrawn")
+
+        i, again = port()
+        self.assertEqual(again, index, "the test needs the index to be reused")
+        time.sleep(1.5)
+        self.assertIn("None configured", cli("show bgp l2vpn evpn es"))
+        self.assertFalse(filtered(i))
+        cli(f"bgp l2vpn evpn es {esi} interface {i}")
+        self.assertTrue(filtered(i))
+        self.wait_for(lambda: len(es_routes()) == 3, 20, "ES routes not sent again")
+        self.wait_for(lambda: " DF df " in cli("show bgp l2vpn evpn es"), 20,
+                      "not DF")
+        cli(f"bgp l2vpn evpn es {esi} interface {i} del")
+        self.wait_for(lambda: not es_routes(), 20, "ES routes not withdrawn")
+        self.assertFalse(filtered(i))
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
