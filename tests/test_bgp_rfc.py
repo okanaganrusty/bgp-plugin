@@ -2834,6 +2834,36 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.assertIn("<hidden>", out)
         self.assertNotIn("Hush", out)
 
+    def test_74_rtr_error_lengths(self):
+        """An RTR Error Report whose lengths don't fit the PDU (or wrap in 32
+        bits) is not read past its end."""
+        cli, b = self.vapi.cli, self.s["b"]
+        b.cmd("rtr_start", port=3326, vrps=[["100.107.0.0", 16, 24, 65002]])
+        self.addCleanup(self._cli_quiet, f"bgp rpki cache {b.ip} del")
+        def err(el, rest=b"", tail=b""):
+            body = struct.pack("!I", el) + rest + tail
+            return (struct.pack("!BBHI", 1, 10, 3, 8 + len(body)) + body).hex()
+        text = struct.pack("!I", 4) + b"oops"
+        for pdu, want in ((err(0, text), "RTR error 3: oops"),
+                          (err(8, b"x" * 8, text), "RTR error 3: oops"),
+                          (err(0xfffffff4, bytes(4)), "RTR error 3"),
+                          (err(0xfffffff0, bytes(4)), "RTR error 3"),
+                          (err(0, struct.pack("!I", 0xfffffff8) + b"x" * 8),
+                           "RTR error 3"),
+                          (err(1, bytes(4)), "RTR error 3"),
+                          (err(0), "RTR error 3")):
+            cli(f"bgp rpki cache {b.ip} port 3326")
+            self.wait_for(lambda: "RPKI: 1 VRPs" in cli("show bgp rpki"), 20,
+                          "VRPs not loaded")
+            b.cmd("rtr_raw", data=pdu)
+            self.wait_for(lambda: "RTR error 3" in cli("show bgp rpki"), 10,
+                          f"error not taken: {pdu}")
+            out = cli("show bgp rpki")
+            self.assertIn(want, out)
+            if "oops" not in want:
+                self.assertNotIn("RTR error 3:", out)
+            cli(f"bgp rpki cache {b.ip} del")
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

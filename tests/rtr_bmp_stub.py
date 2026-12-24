@@ -5,6 +5,7 @@ BGP plugin tests. Driven by bgp_evpn_speaker.py commands:
              (an IPv4 or IPv6 prefix)
              refresh}
   rtr_set   {vrps, notify}     new VRP set: serial + 1, Serial Notify
+  rtr_raw   {data: hex}        send these octets to the clients
   rtr_state                    {clients, queries, serial, versions}
   bmp_start {port}
   bmp_received                 decoded messages, oldest first
@@ -130,6 +131,12 @@ class RtrCache:
                     except OSError:
                         pass
         return {"serial": self.serial}
+
+    def raw(self, c):
+        with self.lock:
+            for s, _ in self.clients:
+                s.sendall(bytes.fromhex(c["data"]))
+        return {}
 
     def state(self):
         with self.lock:

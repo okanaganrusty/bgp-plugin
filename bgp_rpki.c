@@ -340,11 +340,12 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
       u16 code = sid;
       u32 el = len >= 12 ? clib_net_to_host_u32 (*(u32 *) (pdu + 8)) : 0;
       u32 tl = 0;
-      if (12 + el + 4 <= len)
+      /* Both lengths come from the cache: el + 16 may wrap, len - 16 not */
+      if (len >= 16 && el <= len - 16)
 	tl = clib_net_to_host_u32 (*(u32 *) (pdu + 12 + el));
       vec_free (c->last_error);
       c->last_error = format (0, "RTR error %u", code);
-      if (tl && 16 + el + tl <= len)
+      if (tl && tl <= len - 16 - el)
 	c->last_error =
 	  format (c->last_error, ": %.*s", clib_min (tl, 200), pdu + 16 + el);
       if (code == RTR_ERR_BAD_VERSION && c->rtr_version > 0)
@@ -460,7 +461,7 @@ bgp_rpki_rx (bgp_tcpc_t *c)
 	}
       if (vec_len (c->rx) - off < len)
 	break;
-      if (rtr_pdu (c, pdu, len) < 0)
+      if (rtr_pdu (c, pdu, len) < 0 || c->state != BGP_TCPC_UP)
 	return; /* rx was reset with the connection */
       off += len;
     }

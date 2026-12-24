@@ -1237,6 +1237,8 @@ class Speaker:
             return {}
         if cmd == "rtr_set":
             return self.rtr.set(c)
+        if cmd == "rtr_raw":
+            return self.rtr.raw(c)
         if cmd == "rtr_state":
             return self.rtr.state()
         if cmd == "bmp_received":
