@@ -276,8 +276,9 @@ bgp_auth_range_has_keys (ip46_address_t *addr)
     if (!addr || bgp_listen_range_has (r, addr))
       {
 	gk = bgp_auth_group_keys (vec_elt_at_index (bm->peer_groups, r->group - 1));
+	int has = vec_len (gk) > 0;
 	bgp_auth_keys_free (gk);
-	if (gk)
+	if (has)
 	  return 1;
       }
   return 0;

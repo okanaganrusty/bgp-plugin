@@ -1296,9 +1296,9 @@ bgp_aspath_list_parse (unformat_input_t *input, u8 check)
     {
       if (unformat (input, "seq %u", &seq))
 	;
-      else if (unformat (input, "permit %v", &src))
+      else if (!action && unformat (input, "permit %v", &src))
 	action = 2;
-      else if (unformat (input, "deny %v", &src))
+      else if (!action && unformat (input, "deny %v", &src))
 	action = 1;
       else if (unformat (input, "del"))
 	del = 1;
