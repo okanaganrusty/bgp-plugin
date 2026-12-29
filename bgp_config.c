@@ -160,7 +160,9 @@ format_bgp_cfg_line (u8 *s, va_list *args)
 	words = i + sizeof (sec) - 1;
 	for (i = words; i < n && l[i] != ' '; i++)
 	  ;
-	return format (s, "%.*s<hidden>%.*s", words, l, n - i, l + i);
+	s = format (s, "%.*s<hidden>", words, l);
+	vec_add (s, l + i, n - i);
+	return s;
       }
   return format (s, "%v", l);
 }
@@ -1042,11 +1044,9 @@ bgp_cfg_peer_group (u8 *name, unformat_input_t *in, u8 ***connect)
       while (memcmp (l + at, addr, vec_len (addr)))
 	at++; /* every line has the address */
       end = at + vec_len (addr);
-      if (at == sizeof (add) - 1 && !memcmp (l, add, at))
-	g = format (g, "%.*s", n - end, l + end);
-      else
-	g = format (g, " config %.*s%.*s", at - (sizeof (peer) - 1), l + sizeof (peer) - 1, n - end,
-		    l + end);
+      if (at != sizeof (add) - 1 || memcmp (l, add, at))
+	g = format (g, " config %.*s", at - (sizeof (peer) - 1), l + sizeof (peer) - 1);
+      vec_add (g, l + end, n - end);
       vec_free (l);
       bm->startup_lines[i] = g;
       bm->startup_gate = clib_bitmap_set (bm->startup_gate, i, 1);
@@ -1064,8 +1064,10 @@ bgp_cfg_peer_group (u8 *name, unformat_input_t *in, u8 ***connect)
 	  /* <prefix> [limit <n>] */
 	  u32 n = vec_search (*r, ' ');
 	  n = n == ~0 ? vec_len (*r) : n;
-	  bgp_cfg_add ("bgp listen range %.*s peer-group %v%.*s", n, *r, name, vec_len (*r) - n,
-		       *r + n);
+	  u8 *limit = 0;
+	  vec_add (limit, *r + n, vec_len (*r) - n);
+	  bgp_cfg_add ("bgp listen range %.*s peer-group %v%v", n, *r, name, limit);
+	  vec_free (limit);
 	}
       vec_free (*r);
     }
