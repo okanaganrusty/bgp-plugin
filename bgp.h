@@ -349,6 +349,7 @@ typedef enum
 #define BGP_EVPN_DF_DEFAULT_PREF 32767
 
 /* Duplicate MAC detection (RFC 7432 15.1): M moves in N seconds */
+#define BGP_STARTUP_RETRY_DEFAULT  60
 #define BGP_EVPN_DUP_MOVES_DEFAULT 5
 #define BGP_EVPN_DUP_TIME_DEFAULT  180
 
@@ -1538,9 +1539,9 @@ typedef struct
 
   /* Startup configuration (bgp_config.c): CLI lines from startup.conf */
   u8 **startup_lines;
-  u8 **startup_status; /* per line: "applied", "pending", error text */
-  uword *startup_gate; /* bitmap: lines that "bgp enable" waits for */
-  f64 startup_retry_timeout;
+  u8 **startup_status;	     /* per line: "applied", "pending", error text */
+  uword *startup_gate;	     /* bitmap: lines that "bgp enable" waits for */
+  f64 startup_retry_timeout; /* s, BGP_STARTUP_RETRY_DEFAULT */
 
   /* Local Ethernet Segments (pool) and the ES of each attachment interface,
    * read per packet by the bgp-evpn-es-filter node. */

@@ -1113,7 +1113,7 @@ bgp_config_fn (vlib_main_t *vm, unformat_input_t *input)
   ip4_address_t nh;
   u32 len;
 
-  bm->startup_retry_timeout = 60;
+  bm->startup_retry_timeout = BGP_STARTUP_RETRY_DEFAULT;
 
   /* First pass collects; lines are emitted below in dependency order. */
   ip4_address_t rid = { 0 };

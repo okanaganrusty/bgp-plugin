@@ -106,6 +106,9 @@ bgp_run_global (bgp_run_t *r)
   vec_free (s);
   if (bm->ebgp_policy_off)
     bgp_run_add (r, "bgp ebgp-requires-policy off");
+  if (bm->startup_retry_timeout != BGP_STARTUP_RETRY_DEFAULT)
+    bgp_run_add (r, "# in startup.conf only: startup-retry-timeout %.0f",
+		 bm->startup_retry_timeout);
 }
 
 static void

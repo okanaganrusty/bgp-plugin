@@ -553,6 +553,9 @@ class TestBGPStartupConfig(VppTestCase):
             "bgp limits max-routes-per-bd 500 max-routes 5000 max-tunnels 64 "
             "min-free-memory 32 max-ipv6-routes 7000",
             "bgp local-as 65000",
+            "# in startup.conf only: startup-retry-timeout 120",
+            "bgp rpki roa 2001:db8:41::/48 max-length 48 origin-as 65002",
+            "bgp bmp station 2001:db8:40::8 port 11020 retry 30",
             "bgp prefix-list CUST seq 10 permit 192.0.2.0/24 le 32",
             "bgp ipv4-unicast table 0 advertise off",
             "bgp l2vpn evpn vni 5001 bd 101 encap mpls label 1001",

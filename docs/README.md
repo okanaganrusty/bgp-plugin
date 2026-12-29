@@ -1011,7 +1011,8 @@ bgp peer enable 10.0.0.9
   `<hidden>`, and the first line says so. Put the secret in before you run it,
   or the peer gets `<hidden>` as its password.
 - **A line that starts with `#`** is a comment: something that can't be written
-  as a command, such as an update-source whose interface was deleted.
+  as a command, such as an update-source whose interface was deleted, or
+  `startup-retry-timeout`, which is in startup.conf only.
 - **In the API:** `bgp_config_dump`, one command in each message.
 
 ### Basic Setup
