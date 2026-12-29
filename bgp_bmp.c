@@ -603,6 +603,18 @@ bgp_bmp_rx (bgp_tcpc_t *c)
   vec_reset_length (c->rx); /* nothing is expected from a station */
 }
 
+/* Termination: reason 0, administratively closed */
+static void
+bmp_send_termination (bgp_tcpc_t *c)
+{
+  u8 *m = bmp_begin (BMP_TERMINATION);
+  u16 t[3] = { clib_host_to_net_u16 (1), clib_host_to_net_u16 (2), 0 };
+
+  vec_add (m, (u8 *) t, 6);
+  bmp_send_one (c, m);
+  vec_free (m);
+}
+
 /* retry 0: 30 s */
 clib_error_t *
 bgp_ctl_bmp_station (u8 is_add, ip4_address_t *addr, u16 port, u32 retry)
@@ -620,14 +632,7 @@ bgp_ctl_bmp_station (u8 is_add, ip4_address_t *addr, u16 port, u32 retry)
       if (c)
 	{
 	  if (c->state == BGP_TCPC_UP)
-	    {
-	      /* Termination: reason 0, administratively closed */
-	      u8 *m = bmp_begin (BMP_TERMINATION);
-	      u16 t[3] = { clib_host_to_net_u16 (1), clib_host_to_net_u16 (2), 0 };
-	      vec_add (m, (u8 *) t, 6);
-	      bmp_send_one (c, m);
-	      vec_free (m);
-	    }
+	    bmp_send_termination (c);
 	  bgp_tcpc_del (c);
 	}
       bgp_main_thread_unlock ();
@@ -635,8 +640,13 @@ bgp_ctl_bmp_station (u8 is_add, ip4_address_t *addr, u16 port, u32 retry)
     }
   if (!c)
     c = bgp_tcpc_add (BGP_TCPC_BMP, addr, port, retry);
-  c->port = port;
   c->retry = retry;
+  if (c->port != port)
+    {
+      if (c->state == BGP_TCPC_UP)
+	bmp_send_termination (c);
+      bgp_tcpc_reconnect (c, port);
+    }
   bgp_main_thread_unlock ();
   return 0;
 }

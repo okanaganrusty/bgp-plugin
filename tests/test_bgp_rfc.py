@@ -3915,6 +3915,31 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                 self.assertIn("OpenSent", self.peer_row(b.ip))
 
 
+    def test_83_server_port_changed(self):
+        """Another port for a connected RPKI cache or BMP station: connected
+        to that one at once; the cache's data stays until the new set."""
+        cli, b, c = self.vapi.cli, self.s["b"], self.s["c"]
+        b.cmd("rtr_start", port=3329, vrps=[["100.107.0.0", 16, 24, 65002]])
+        self.addCleanup(self._cli_quiet, f"bgp rpki cache {b.ip} del")
+        cli(f"bgp rpki cache {b.ip} port 3329")
+        self.wait_for(lambda: "RPKI: 1 VRPs" in cli("show bgp rpki"), 20, "not loaded")
+        cli(f"bgp rpki cache {b.ip} port 3330")  # nobody there yet
+        self.assertIn("RPKI: 1 VRPs", cli("show bgp rpki"))
+        vrps = [["100.107.0.0", 16, 24, 65002], ["100.108.0.0", 16, 24, 65002]]
+        b.cmd("rtr_start", port=3330, vrps=vrps)
+        self.wait_for(
+            lambda: "RPKI: 2 VRPs" in cli("show bgp rpki"), 45, "not the new port"
+        )
+        c.cmd("bmp_start", port=1791)
+        self.addCleanup(self._cli_quiet, f"bgp bmp station {c.ip} del")
+        cli(f"bgp bmp station {c.ip} port 1791 retry 1")
+        up = lambda p: re.search(rf"port {p}: up", cli("show bgp bmp"))
+        self.wait_for(lambda: up(1791), 20, "station not up")
+        c.cmd("bmp_start", port=1792)
+        cli(f"bgp bmp station {c.ip} port 1792 retry 1")
+        self.wait_for(lambda: up(1792), 10, "not the new port")
+
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

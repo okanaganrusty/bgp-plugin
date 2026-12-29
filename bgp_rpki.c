@@ -579,7 +579,14 @@ bgp_ctl_rpki_cache (u8 is_add, ip4_address_t *addr, u16 port, u32 refresh, u32 r
       c->rtr_version = 1;
       mhash_init (&c->rtr_vrps, sizeof (uword), sizeof (bgp_vrp_key_t));
     }
-  c->port = port;
+  if (c->port != port)
+    {
+      /* Another server: the data stays until we have its full set */
+      bgp_tcpc_reconnect (c, port);
+      c->rtr_version = 1;
+      c->rtr_ver_seen = 0;
+      c->rtr_need_full = 1;
+    }
   c->rtr_refresh = refresh;
   c->rtr_retry_int = retry;
   c->rtr_expire = expire;

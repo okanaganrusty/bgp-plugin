@@ -2003,6 +2003,7 @@ void bgp_tcpc_del (bgp_tcpc_t *c);
 bgp_tcpc_t *bgp_tcpc_find (u8 kind, ip4_address_t *addr, u16 port);
 void bgp_tcpc_send (bgp_tcpc_t *c, u8 *data, u32 len);
 void bgp_tcpc_drop (bgp_tcpc_t *c, char *why);
+void bgp_tcpc_reconnect (bgp_tcpc_t *c, u16 port);
 void bgp_tcpc_tick (f64 now);
 void bgp_session_set_local (bgp_session_t *session, ip46_address_t *local);
 

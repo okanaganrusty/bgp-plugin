@@ -94,6 +94,16 @@ bgp_tcpc_drop (bgp_tcpc_t *c, char *why)
     }
 }
 
+/* Its port changed: to the new one at the next tick */
+void
+bgp_tcpc_reconnect (bgp_tcpc_t *c, u16 port)
+{
+  if (c->state != BGP_TCPC_IDLE)
+    bgp_tcpc_drop (c, "port changed");
+  c->port = port;
+  c->retry_at = 0;
+}
+
 /* Send what is queued */
 static void
 bgp_tcpc_flush (bgp_tcpc_t *c)
