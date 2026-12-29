@@ -385,8 +385,8 @@ bgp_tcpc_connect (bgp_tcpc_t *c)
     }
   clib_memset (a, 0, sizeof (*a));
   sep.transport_proto = TRANSPORT_PROTO_TCP;
-  sep.is_ip4 = 1;
-  sep.ip.ip4 = c->addr;
+  sep.is_ip4 = ip46_address_is_ip4 (&c->addr);
+  sep.ip = c->addr;
   sep.port = clib_host_to_net_u16 (c->port);
   sep.peer.sw_if_index = ENDPOINT_INVALID_INDEX;
   a->sep_ext = sep;
@@ -425,8 +425,21 @@ bgp_tcpc_tick (f64 now)
     }
 }
 
+/* Can a client connect there? */
+clib_error_t *
+bgp_tcpc_check (ip46_address_t *addr)
+{
+  if (ip46_address_is_ip4 (addr))
+    return 0;
+  if (ip6_address_is_link_local_unicast (&addr->ip6))
+    return clib_error_return (0, "link-local addresses are not supported");
+  if (ip6_address_is_multicast (&addr->ip6) || bgp_addr_is_mapped (&addr->ip6))
+    return clib_error_return (0, "not a unicast address");
+  return 0;
+}
+
 bgp_tcpc_t *
-bgp_tcpc_add (u8 kind, ip4_address_t *addr, u16 port, u32 retry)
+bgp_tcpc_add (u8 kind, ip46_address_t *addr, u16 port, u32 retry)
 {
   bgp_main_t *bm = bgp_get_main ();
   bgp_tcpc_t *c;
@@ -455,11 +468,11 @@ bgp_tcpc_del (bgp_tcpc_t *c)
 }
 
 bgp_tcpc_t *
-bgp_tcpc_find (u8 kind, ip4_address_t *addr, u16 port)
+bgp_tcpc_find (u8 kind, ip46_address_t *addr, u16 port)
 {
   bgp_tcpc_t *c;
   pool_foreach (c, bgp_get_main ()->tcpcs)
-    if (c->kind == kind && c->addr.as_u32 == addr->as_u32 && (!port || c->port == port))
+    if (c->kind == kind && bgp_addr_eq (&c->addr, addr) && (!port || c->port == port))
       return c;
   return 0;
 }
@@ -471,7 +484,7 @@ format_bgp_tcpc (u8 *s, va_list *args)
   f64 now = vlib_time_now (vlib_get_main ());
   static char *st[] = { "idle", "connecting", "up" };
 
-  s = format (s, "%U port %u: %s", format_ip4_address, &c->addr, c->port, st[c->state]);
+  s = format (s, "%U port %u: %s", format_bgp_addr, &c->addr, c->port, st[c->state]);
   if (c->state == BGP_TCPC_UP)
     s = format (s, " for %U", format_bgp_duration, now - c->up_since);
   else if (c->state == BGP_TCPC_IDLE && c->retry_at > now)

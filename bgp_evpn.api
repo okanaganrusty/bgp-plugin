@@ -1530,7 +1530,7 @@ autoendian autoreply define bgp_rpki_cache_add_del
   u32 client_index;
   u32 context;
   bool is_add;
-  vl_api_ip4_address_t address;
+  vl_api_address_t address;
   u16 port;
   u32 refresh;
   u32 retry;
@@ -1546,7 +1546,7 @@ autoendian define bgp_rpki_cache_dump
 define bgp_rpki_cache_details
 {
   u32 context;
-  vl_api_ip4_address_t address;
+  vl_api_address_t address;
   u16 port;
   u32 refresh;
   u32 retry;
@@ -1598,7 +1598,7 @@ autoendian autoreply define bgp_bmp_station_add_del
   u32 client_index;
   u32 context;
   bool is_add;
-  vl_api_ip4_address_t address;
+  vl_api_address_t address;
   u16 port;
   u32 retry;
 };
@@ -1612,7 +1612,7 @@ autoendian define bgp_bmp_station_dump
 define bgp_bmp_station_details
 {
   u32 context;
-  vl_api_ip4_address_t address;
+  vl_api_address_t address;
   u16 port;
   u32 retry;
   bool connected;
@@ -2114,7 +2114,7 @@ define bgp_rpki_vrp_details
   vl_api_prefix_t prefix;
   u8 max_length;
   u32 origin_as;
-  vl_api_ip4_address_t cache; /* 0.0.0.0: configured here */
+  vl_api_address_t cache; /* 0.0.0.0: configured here */
 };
 
 /** \brief RPKI state (RFC 6811) that a route would have */

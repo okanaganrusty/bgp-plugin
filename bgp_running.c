@@ -144,7 +144,7 @@ bgp_run_rpki_bmp (bgp_run_t *r)
 
   pool_foreach (c, bm->tcpcs)
     if (c->kind == BGP_TCPC_RTR)
-      bgp_run_add (r, "bgp rpki cache %U port %u refresh %u retry %u expire %u", format_ip4_address,
+      bgp_run_add (r, "bgp rpki cache %U port %u refresh %u retry %u expire %u", format_bgp_addr,
 		   &c->addr, c->port, c->rtr_refresh, c->rtr_retry_int, c->rtr_expire);
   vec_foreach (k, bm->rpki_static)
     bgp_run_add (r, "bgp rpki roa %U/%u max-length %u origin-as %u",
@@ -154,7 +154,7 @@ bgp_run_rpki_bmp (bgp_run_t *r)
     bgp_run_add (r, "bgp rpki reject-invalid on");
   pool_foreach (c, bm->tcpcs)
     if (c->kind == BGP_TCPC_BMP)
-      bgp_run_add (r, "bgp bmp station %U port %u retry %u", format_ip4_address, &c->addr, c->port,
+      bgp_run_add (r, "bgp bmp station %U port %u retry %u", format_bgp_addr, &c->addr, c->port,
 		   c->retry);
 }
 

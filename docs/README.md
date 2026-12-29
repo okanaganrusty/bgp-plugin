@@ -1890,7 +1890,7 @@ half-life. Above `suppress` the path is not used (flag `d`) until the
 penalty is below `reuse`. `show bgp dampening`, `clear bgp dampening`.
 
 **RPKI origin validation (RFC 6811, RFC 8210).** `bgp rpki cache <ip>
-[port <n>]` (default 323) connects to an RPKI-RTR cache: version 1, or 0
+[port <n>]` (default 323) connects to an RPKI-RTR cache, over IPv4 or IPv6: version 1, or 0
 when the cache refuses 1; Serial Notify, refresh, retry and expire (also of a
 cache that keeps its connection but does not answer) are
 handled. After a Cache Reset the data we have is used until the new set is
@@ -1903,7 +1903,7 @@ route passes the policy). The states are recomputed whenever the VRP set
 changes. `show bgp rpki [vrps]`, `show bgp rpki validate <prefix>/<len>
 origin-as <asn>`.
 
-**BMP (RFC 7854).** `bgp bmp station <ip> port <n>`. The station gets an
+**BMP (RFC 7854).** `bgp bmp station <ip> port <n>`, over IPv4 or IPv6. The station gets an
 Initiation, a Peer Up for each Established peer (with both OPENs), then the
 peers' routes: IPv4 and IPv6 unicast from the RIB as post-policy Route
 Monitoring, EVPN from the Adj-RIB-In as pre-policy, with the path attributes
@@ -2739,8 +2739,8 @@ emulation); a native Linux host is faster.
 | fast | `test_bgp_summary.py` | 4 | python3 (scripted speakers) | ~30 s |
 | fast | `test_bgp_fsm.py` | 10 × 2 (no workers, 2 workers) | gobgp/gobgpd | ~5 min (real backoff timers) |
 | fast | `test_bgp_policy.py` | 19 | python3 (scripted speakers) | ~2 min |
-| fast | `test_bgp_rfc.py` | 87 | python3 (scripted speakers) | ~3 min |
-| fast | `test_bgp_ipv6.py` | 24 | python3 (scripted speakers) | ~4 min |
+| fast | `test_bgp_rfc.py` | 89 | python3 (scripted speakers) | ~3 min |
+| fast | `test_bgp_ipv6.py` | 32 | python3 (scripted speakers) | ~4 min |
 | fast | `test_bgp_auth.py` | 9 (1 without VPP TCP authentication) | a kernel with TCP-MD5 and TCP-AO, or the tests skip | ~1 min |
 | fast | `test_bgp_state.py` | 3 | nothing | ~20 s |
 | fast | `test_bgp_frr.py` | 11 | FRR in `/opt/frr`, a kernel with VXLAN, BFD in VPP | ~1 min |
@@ -2768,7 +2768,7 @@ What each file covers:
 | `test_bgp_dataplane.py` | python3 | Real packets:<br>• VXLAN encap/decap<br>• ingress replication<br>• split horizon<br>• DF and local-bias filtering<br>• Type 5 routing |
 | `test_bgp_mpls.py` | python3 | EVPN over MPLS, with real packets:<br>• labels and communities sent; import by route target; encapsulation mismatch<br>• VXLAN and MPLS switched live; configuration errors<br>• encap, an LSP's outer label, decap, flooding, split horizon<br>• Type 5 both ways, ECMP; aliasing; no LSP |
 | `test_bgp_summary.py` | python3 | `show bgp` address families and `bgp_family_dump`: routes against paths, EVPN by type, peers up |
-| `test_bgp_ipv6.py` | python3 | IPv6 peers and IPv6 unicast:<br>• sessions over IPv6, active and passive, TTL security, BMP<br>• every filter in and out, per family<br>• `show` and searches per family<br>• `bgp disable` / `bgp enable` with IPv6 routes<br>• route limits, and a small BGP heap flooded |
+| `test_bgp_ipv6.py` | python3 | IPv6 peers and IPv6 unicast:<br>• sessions over IPv6, active and passive, TTL security, BMP<br>• RPKI caches and BMP stations with IPv6 addresses<br>• every filter in and out, per family<br>• `show` and searches per family<br>• `bgp disable` / `bgp enable` with IPv6 routes<br>• route limits, and a small BGP heap flooded |
 | `test_bgp_auth.py` | python3, kernel TCP-MD5 / TCP-AO | TCP-MD5 and TCP-AO against the Linux kernel: active and passive, wrong and missing keys, change and removal, TCP-AO key rollover without a reset; secrets never shown |
 | `test_bgp_state.py` | nothing | Every `show` command, dump and setting before BGP was ever enabled, and after `bgp disable`: an answer or an error, no crash |
 | `test_bgp_frr.py` | FRR | Interop with FRR: IPv4 and IPv6 sessions and routes, policies on both sides, ROUTE-REFRESH, EVPN with traffic through a Linux VXLAN device, TCP-MD5, TTL security, BFD |

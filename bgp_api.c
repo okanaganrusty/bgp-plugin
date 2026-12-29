@@ -1539,14 +1539,14 @@ bgp_api_rpki_roa (vl_api_bgp_rpki_roa_add_del_t *mp)
 static clib_error_t *
 bgp_api_rpki_cache (vl_api_bgp_rpki_cache_add_del_t *mp)
 {
-  ip4_address_t a = bgp_api_ip4 (mp->address);
+  ip46_address_t a = bgp_api_addr (&mp->address);
   return bgp_ctl_rpki_cache (mp->is_add, &a, mp->port, mp->refresh, mp->retry, mp->expire);
 }
 
 static clib_error_t *
 bgp_api_bmp_station (vl_api_bgp_bmp_station_add_del_t *mp)
 {
-  ip4_address_t a = bgp_api_ip4 (mp->address);
+  ip46_address_t a = bgp_api_addr (&mp->address);
   return bgp_ctl_bmp_station (mp->is_add, &a, mp->port, mp->retry);
 }
 
@@ -1565,7 +1565,7 @@ BGP_API_DUMP (bgp_rpki_cache_dump)
       if (c->kind != BGP_TCPC_RTR)
 	continue;
       BGP_API_DETAILS (bgp_rpki_cache_details, BGP_RPKI_CACHE_DETAILS, 0);
-      clib_memcpy (rmp->address, &c->addr, 4);
+      bgp_api_addr_out (&c->addr, &rmp->address);
       rmp->port = c->port;
       rmp->refresh = c->rtr_refresh;
       rmp->retry = c->rtr_retry_int;
@@ -1692,7 +1692,7 @@ BGP_API_DUMP (bgp_bmp_station_dump)
       if (c->kind != BGP_TCPC_BMP)
 	continue;
       BGP_API_DETAILS (bgp_bmp_station_details, BGP_BMP_STATION_DETAILS, 0);
-      clib_memcpy (rmp->address, &c->addr, 4);
+      bgp_api_addr_out (&c->addr, &rmp->address);
       rmp->port = c->port;
       rmp->retry = c->retry;
       rmp->connected = c->state == BGP_TCPC_UP;
@@ -2313,7 +2313,7 @@ bgp_api_vrp_send (vl_api_registration_t *reg, vl_api_bgp_rpki_vrp_dump_t *mp, bg
   rmp->max_length = k->maxlen;
   rmp->origin_as = k->asn;
   if (c)
-    clib_memcpy (rmp->cache, &c->addr, 4);
+    bgp_api_addr_out (&c->addr, &rmp->cache);
   BGP_SEND_END (reg, rmp, bgp_rpki_vrp_details);
 }
 

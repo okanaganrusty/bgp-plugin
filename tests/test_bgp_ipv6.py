@@ -1649,6 +1649,72 @@ class TestBGPIpv6(VppState, VppTestCase):
         self.paths(own, 300)
         self.wait_for(lambda: not self.limits()["low"], 30, "still low")
 
+    def test_33_rejected_count(self):
+        """as_path_rejected counts the routes of every address family."""
+        a = self.s["a"]
+
+        def count():
+            (p,) = [p for p in self.vapi.bgp_peer_dump() if str(p.remote_addr) == a.ip]
+            return p.as_path_rejected
+
+        for add, gone in (
+            (
+                lambda: self.add6("a", "2001:db8:33::/48", as_path=[65099]),
+                lambda: a.cmd("ipv6", op="del", prefix="2001:db8:33::/48"),
+            ),
+            (
+                lambda: a.add(
+                    "203.0.113.0/24", nexthop=self.ADDR4["a"], as_path=[65099]
+                ),
+                lambda: a.withdraw("203.0.113.0/24"),
+            ),
+        ):
+            before = count()
+            self.addCleanup(gone)
+            add()
+            self.wait_for(lambda: count() > before, msg="not counted")
+            self.assertEqual(count(), before + 1)
+        self.assertNotIn("2001:db8:33::/48", self.cli("show bgp ipv6"))
+
+    def test_34_ipv6_servers(self):
+        """An RPKI cache and a BMP station with IPv6 addresses."""
+        b = self.s["b"]
+        self.assertIn(":", b.ip)
+        b.cmd("rtr_start", port=3334, vrps=[["100.134.0.0", 16, 24, 65002]])
+        b.cmd("bmp_start", port=1794)
+        self.addCleanup(self.no_station, b)
+        self.cli(f"bgp rpki cache {b.ip} port 3334")
+        try:
+            self.wait_for(
+                lambda: "RPKI: 1 VRPs" in self.cli("show bgp rpki"), 20, "no VRPs"
+            )
+            self.assertIn(f"({b.ip})", self.cli("show bgp rpki vrps"))
+            (c,) = self.vapi.bgp_rpki_cache_dump()
+            self.assertEqual((str(c.address), c.connected), (b.ip, True))
+            (r,) = self.vapi.bgp_rpki_vrp_dump()
+            self.assertEqual(str(r.cache), b.ip)
+            config = self.cli("show bgp config")
+            self.assertIn(f"bgp rpki cache {b.ip} port 3334 refresh", config)
+        finally:
+            self.cli(f"bgp rpki cache {b.ip} del")
+        self.assertIn("RPKI: 0 VRPs", self.cli("show bgp rpki"))
+
+        self.bmp_station(b, 1794)
+        (s,) = self.vapi.bgp_bmp_station_dump()
+        self.assertEqual((str(s.address), s.connected), (b.ip, True))
+        config = self.cli("show bgp config")
+        self.assertIn(f"bgp bmp station {b.ip} port 1794 retry 2", config)
+        self.vapi.bgp_bmp_station_add_del(is_add=0, address=b.ip)
+        self.wait_for(
+            lambda: any(m["type"] == "term" for m in b.cmd("bmp_received")["messages"]),
+            10,
+            "no Termination",
+        )
+        for bad in ("fe80::1", "ff02::1"):
+            for what in (f"rpki cache {bad}", f"bmp station {bad} port 1"):
+                with self.assertRaises(CliFailedCommandError):
+                    self.cli(f"bgp {what}")
+
     def test_90_large_table_send_rate(self):
         """A table larger than the tx fifo goes out as fast as TCP takes it,
         not one fifo (64 KB) a second."""

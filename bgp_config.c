@@ -245,15 +245,15 @@ bgp_cfg_policy (bgp_policy_kind_t kind, char *what, u8 *name, unformat_input_t *
 static clib_error_t *
 bgp_cfg_rpki (unformat_input_t *in)
 {
-  ip4_address_t a;
-  u32 len, v, max, as;
+  ip46_address_t a;
+  u32 len, v, max, as, bits;
   u8 *s;
 
   while (unformat_check_input (in) != UNFORMAT_END_OF_INPUT)
     {
-      if (unformat (in, "cache %U", unformat_ip4_address, &a))
+      if (unformat (in, "cache %U", unformat_bgp_addr, &a))
 	{
-	  s = format (0, "bgp rpki cache %U", format_ip4_address, &a);
+	  s = format (0, "bgp rpki cache %U", format_bgp_addr, &a);
 	  while (1)
 	    if (unformat (in, "port %u", &v))
 	      s = format (s, " port %u", v);
@@ -268,16 +268,17 @@ bgp_cfg_rpki (unformat_input_t *in)
 	  bgp_cfg_add ("%v", s);
 	  vec_free (s);
 	}
-      else if (unformat (in, "roa %U/%u", unformat_ip4_address, &a, &len))
+      else if (unformat (in, "roa %U/%u", unformat_bgp_addr, &a, &len))
 	{
+	  bits = ip46_address_is_ip4 (&a) ? 32 : 128;
 	  max = len;
 	  (void) unformat (in, "max-length %u", &max);
-	  if (!unformat (in, "origin-as %u", &as) || len > 32 || max < len || max > 32)
+	  if (!unformat (in, "origin-as %u", &as) || len > bits || max < len || max > bits)
 	    return clib_error_return (0,
 				      "bgp rpki roa %U/%u: need [max-length "
 				      "<n>] origin-as <as>",
-				      format_ip4_address, &a, len);
-	  bgp_cfg_add ("bgp rpki roa %U/%u max-length %u origin-as %u", format_ip4_address, &a, len,
+				      format_bgp_addr, &a, len);
+	  bgp_cfg_add ("bgp rpki roa %U/%u max-length %u origin-as %u", format_bgp_addr, &a, len,
 		       max, as);
 	}
       else if (unformat (in, "reject-invalid on"))
@@ -295,17 +296,17 @@ bgp_cfg_rpki (unformat_input_t *in)
 static clib_error_t *
 bgp_cfg_bmp (unformat_input_t *in)
 {
-  ip4_address_t a;
+  ip46_address_t a;
   u32 port, retry;
 
   while (unformat_check_input (in) != UNFORMAT_END_OF_INPUT)
     {
       port = retry = 0;
-      if (!unformat (in, "station %U", unformat_ip4_address, &a))
+      if (!unformat (in, "station %U", unformat_bgp_addr, &a))
 	return clib_error_return (0, "bgp bmp: unknown '%U'", format_unformat_error, in);
       while (unformat (in, "port %u", &port) || unformat (in, "retry %u", &retry))
 	;
-      bgp_cfg_add ("bgp bmp station %U%s%U%s%U", format_ip4_address, &a, port ? " port " : "",
+      bgp_cfg_add ("bgp bmp station %U%s%U%s%U", format_bgp_addr, &a, port ? " port " : "",
 		   format_bgp_cfg_u32, port, retry ? " retry " : "", format_bgp_cfg_u32, retry);
     }
   return 0;

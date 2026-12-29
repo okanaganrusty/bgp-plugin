@@ -274,8 +274,8 @@ rtr_error (bgp_tcpc_t *c, u16 code, char *text)
 void
 bgp_rpki_up (bgp_tcpc_t *c)
 {
-  vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U:%u up (RTR v%u)", format_ip4_address,
-		   &c->addr, c->port, c->rtr_version);
+  vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U port %u up (RTR v%u)",
+		   format_bgp_addr, &c->addr, c->port, c->rtr_version);
   rtr_full_abort (c);
   c->rtr_in_response = 0;
   c->rtr_waiting = 0;
@@ -285,7 +285,7 @@ bgp_rpki_up (bgp_tcpc_t *c)
 void
 bgp_rpki_down (bgp_tcpc_t *c)
 {
-  vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U:%u down", format_ip4_address,
+  vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U port %u down", format_bgp_addr,
 		   &c->addr, c->port);
   rtr_full_abort (c);
   /* Its VRPs stay until expire */
@@ -475,7 +475,7 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
 	c->rtr_eod_at + clib_min (c->rtr_refresh, clib_max (c->rtr_expire / 2, 1));
       bgp_rpki_rebuild ();
       vlib_log_info (bm->log_class, "RPKI cache %U: serial %u, %lu VRPs (all caches: %u)",
-		     format_ip4_address, &c->addr, c->rtr_serial, mhash_elts (&c->rtr_vrps),
+		     format_bgp_addr, &c->addr, c->rtr_serial, mhash_elts (&c->rtr_vrps),
 		     bm->n_vrps);
       break;
     case RTR_CACHE_RESET:
@@ -542,7 +542,7 @@ bgp_rpki_tick (bgp_tcpc_t *c, f64 now)
       if (c->state == BGP_TCPC_UP)
 	bgp_tcpc_drop (c, "data expired");
       vlib_log_warn (bgp_get_main ()->log_class, "RPKI cache %U: data expired (%u s)",
-		     format_ip4_address, &c->addr, c->rtr_expire);
+		     format_bgp_addr, &c->addr, c->rtr_expire);
       c->rtr_have_data = 0;
       bgp_mhash_free (&c->rtr_vrps);
       mhash_init (&c->rtr_vrps, sizeof (uword), sizeof (bgp_vrp_key_t));
@@ -554,10 +554,13 @@ bgp_rpki_tick (bgp_tcpc_t *c, f64 now)
 
 /* 0: the default (port 323, 3600 s, 600 s, 7200 s) */
 clib_error_t *
-bgp_ctl_rpki_cache (u8 is_add, ip4_address_t *addr, u16 port, u32 refresh, u32 retry, u32 expire)
+bgp_ctl_rpki_cache (u8 is_add, ip46_address_t *addr, u16 port, u32 refresh, u32 retry, u32 expire)
 {
+  clib_error_t *err;
   bgp_tcpc_t *c;
 
+  if (is_add && (err = bgp_tcpc_check (addr)))
+    return err;
   port = port ? port : 323;
   refresh = refresh ? refresh : 3600;
   retry = retry ? retry : 600;
@@ -602,11 +605,11 @@ BGP_CLI (bgp_rpki_cache_command, "bgp rpki cache",
 	 "bgp rpki cache <addr> [port <n>] [refresh <s>] [retry <s>] "
 	 "[expire <s>] [del]  (RPKI-RTR, RFC 8210; port 323)")
 {
-  ip4_address_t addr;
+  ip46_address_t addr;
   u32 port = 0, refresh = 0, retry = 0, expire = 0, v;
   u8 del = 0;
 
-  if (!unformat (input, "%U", unformat_ip4_address, &addr))
+  if (!unformat (input, "%U", unformat_bgp_addr, &addr))
     return clib_error_return (0, "cache address required");
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -810,7 +813,7 @@ BGP_CLI (bgp_show_rpki_command, "show bgp rpki",
 	    continue;
 	  mhash_foreach (k, v, &c->rtr_vrps, ({
 			   (void) v;
-			   vlib_cli_output (vm, "  %U (%U)", format_bgp_vrp, k, format_ip4_address,
+			   vlib_cli_output (vm, "  %U (%U)", format_bgp_vrp, k, format_bgp_addr,
 					    &c->addr);
 			 }));
 	}

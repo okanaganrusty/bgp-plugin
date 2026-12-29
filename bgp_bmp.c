@@ -576,7 +576,7 @@ bgp_bmp_up (bgp_tcpc_t *c)
   bgp_session_t *s;
   u8 *m = bmp_begin (BMP_INITIATION), *v;
 
-  vlib_log_notice (bm->log_class, "BMP station %U:%u up", format_ip4_address, &c->addr, c->port);
+  vlib_log_notice (bm->log_class, "BMP station %U port %u up", format_bgp_addr, &c->addr, c->port);
   /* sysDescr (1), sysName (2) */
   v = format (0, "VPP %s BGP plugin, AS %u", VPP_BUILD_VER, bm->local_as);
   {
@@ -616,7 +616,7 @@ void
 bgp_bmp_down (bgp_tcpc_t *c)
 {
   vec_free (c->bmp_dump);
-  vlib_log_notice (bgp_get_main ()->log_class, "BMP station %U:%u down", format_ip4_address,
+  vlib_log_notice (bgp_get_main ()->log_class, "BMP station %U port %u down", format_bgp_addr,
 		   &c->addr, c->port);
 }
 
@@ -640,10 +640,13 @@ bmp_send_termination (bgp_tcpc_t *c)
 
 /* retry 0: 30 s */
 clib_error_t *
-bgp_ctl_bmp_station (u8 is_add, ip4_address_t *addr, u16 port, u32 retry)
+bgp_ctl_bmp_station (u8 is_add, ip46_address_t *addr, u16 port, u32 retry)
 {
+  clib_error_t *err;
   bgp_tcpc_t *c;
 
+  if (is_add && (err = bgp_tcpc_check (addr)))
+    return err;
   if (is_add && !port)
     return clib_error_return (0, "port required");
   if (!retry)
@@ -678,11 +681,11 @@ BGP_CLI (bgp_bmp_command, "bgp bmp station",
 	 "bgp bmp station <addr> port <n> [retry <s>] | <addr> del  "
 	 "(RFC 7854)")
 {
-  ip4_address_t addr;
+  ip46_address_t addr;
   u32 port = 0, retry = 0, v;
   u8 del = 0;
 
-  if (!unformat (input, "%U", unformat_ip4_address, &addr))
+  if (!unformat (input, "%U", unformat_bgp_addr, &addr))
     return clib_error_return (0, "station address required");
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {

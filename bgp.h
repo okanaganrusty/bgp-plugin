@@ -546,7 +546,7 @@ typedef struct
   u8 state; /* BGP_TCPC_IDLE / CONNECTING / UP */
   u16 port;
   u16 connect_seq; /* which connect a connected event answers */
-  ip4_address_t addr;
+  ip46_address_t addr;
   u32 retry; /* s between connection attempts */
   session_handle_t handle;
   svm_fifo_t *rx_fifo, *tx_fifo;
@@ -2010,9 +2010,10 @@ void bgp_mrai_tick (bgp_session_t *s, f64 now);
 void bgp_mrai_reset (bgp_session_t *s);
 void bgp_rib_send_current (bgp_session_t *s, ip4_address_t *prefix, u8 len);
 void bgp_agg_contrib (ip4_address_t *p, u8 len, int delta);
-bgp_tcpc_t *bgp_tcpc_add (u8 kind, ip4_address_t *addr, u16 port, u32 retry);
+clib_error_t *bgp_tcpc_check (ip46_address_t *addr);
+bgp_tcpc_t *bgp_tcpc_add (u8 kind, ip46_address_t *addr, u16 port, u32 retry);
 void bgp_tcpc_del (bgp_tcpc_t *c);
-bgp_tcpc_t *bgp_tcpc_find (u8 kind, ip4_address_t *addr, u16 port);
+bgp_tcpc_t *bgp_tcpc_find (u8 kind, ip46_address_t *addr, u16 port);
 void bgp_tcpc_send (bgp_tcpc_t *c, u8 *data, u32 len);
 void bgp_tcpc_drop (bgp_tcpc_t *c, char *why);
 void bgp_tcpc_reconnect (bgp_tcpc_t *c, u16 port);
@@ -2502,8 +2503,8 @@ clib_error_t *bgp_ctl_clear_rib (u32 *n_routes);
 clib_error_t *bgp_ctl_ipv6_network (u8 is_add, ip6_address_t *prefix, u32 len);
 void bgp_ctl_ipv6_next_hop (ip6_address_t *nh);
 void bgp_ctl_ipv6_install (u8 on);
-clib_error_t *bgp_ctl_bmp_station (u8 is_add, ip4_address_t *addr, u16 port, u32 retry);
-clib_error_t *bgp_ctl_rpki_cache (u8 is_add, ip4_address_t *addr, u16 port, u32 refresh, u32 retry,
+clib_error_t *bgp_ctl_bmp_station (u8 is_add, ip46_address_t *addr, u16 port, u32 retry);
+clib_error_t *bgp_ctl_rpki_cache (u8 is_add, ip46_address_t *addr, u16 port, u32 refresh, u32 retry,
 				  u32 expire);
 clib_error_t *bgp_ctl_rpki_roa (u8 is_add, ip4_address_t *prefix, u32 len, u32 max_len, u32 asn);
 void bgp_ctl_rpki_reject_invalid (u8 on);
