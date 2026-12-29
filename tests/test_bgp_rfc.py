@@ -3515,7 +3515,7 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         # A setting that fails later on (its loopback is gone): no neighbor,
         # and the connection is closed
         lo = self.vapi.cli("create loopback interface").strip()
-        self.vapi.cli(f"bgp peer-group DYN config set update-source {lo}")
+        self.vapi.cli(f"bgp peer-group DYN config update-source {lo}")
         self.vapi.cli(f"loopback delete-interface intfc {lo}")
         f.cmd("connect", peer=self.VPP_IP)
         self.wait_for(
@@ -3855,7 +3855,6 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli(f"bgp rpki cache {b.ip} del")
         self.assertEqual(n(), 1, "still there without the cache")
 
-
     def test_81_extended_communities(self):
         """All extended communities of an IPv4 or IPv6 route are passed on,
         not only route targets; the non-transitive ones only to iBGP. An
@@ -3892,7 +3891,6 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.wait_for(lambda: "b" not in self.paths(p), 20, "empty: not withdrawn")
         self.assertIn("Established", self.peer_row(b.ip))
 
-
     def test_82_connection_collision(self):
         """RFC 4271 6.8: the peer connects while our connection is in
         OpenSent. The connection of the side with the higher BGP Identifier
@@ -3916,7 +3914,6 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                 self.assertEqual((r["types"], r["closed"]), ([], True))
                 self.assertNotIn([6, 7], nots, "our connection was closed")
                 self.assertIn("OpenSent", self.peer_row(b.ip))
-
 
     def test_83_server_port_changed(self):
         """Another port for a connected RPKI cache or BMP station: connected
@@ -3942,7 +3939,6 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli(f"bgp bmp station {c.ip} port 1792 retry 1")
         self.wait_for(lambda: up(1792), 10, "not the new port")
 
-
     def test_84_group_settings_checked(self):
         """Options and settings that no member would take are refused also
         when the group has no members; those for one address family are not.
@@ -3959,6 +3955,9 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
             "filter in prefix-list X bogus",
             "mrai",
             "set update-source nosuch0",
+            "update-source nosuch0",
+            "local-pref",
+            "allowas-in 1 bogus",
             "graceful-restart on restart-time 5000",
         ):
             out = self._cli_err(f"bgp peer-group CHK config {bad}")
@@ -3970,7 +3969,6 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.assertEqual(peers(), before)
         cli("bgp peer-group CHK6 remote-as 65020 local 2001:db8::1")
         cli("bgp peer-group CHK6 del")
-
 
     def test_85_attribute_overrun(self):
         """RFC 7606 4: an attribute longer than what is left of the path
@@ -4003,12 +4001,71 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
             lambda: [3, 1] in b.cmd("received")["notifications"], 10, "no routes: no 3/1"
         )
 
-
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
         except CliFailedCommandError:
             pass
+
+    def test_86_peer_options_without_set(self):
+        """Each option of "bgp peer set" as a command of its own, for a peer
+        and for a group, where both forms are the same setting."""
+        cli, ip = self.vapi.cli, "10.39.39.86"
+        lo = cli("create loopback interface").strip()
+        self.addCleanup(cli, f"loopback delete-interface intfc {lo}")
+        idx = self.vapi.sw_interface_dump(name_filter=lo, name_filter_valid=1)
+        idx = [i.sw_if_index for i in idx if i.interface_name == lo][0]
+        cli("bgp peer-group OPT remote-as 65020 mode passive")
+        self.addCleanup(cli, "bgp peer-group OPT del")
+        cli(f"bgp peer-group OPT member {ip}")
+        self.addCleanup(cli, f"bgp peer delete {ip}")
+        steps = (  # option, value, field, its value, value to go back to
+            ("local-pref", "250", "local_pref", 250, "100"),
+            ("next-hop-self", "", "next_hop_self", True, "off"),
+            ("next-hop-self", "on", "next_hop_self", True, "off"),
+            ("enforce-first-as", "off", "enforce_first_as", False, "on"),
+            ("allowas-in", "3", "allowas_in", 3, "0"),
+            ("update-source", lo, "update_source_sw_if_index", idx, "none"),
+            ("ipv4-unicast", "off", "afi_ipv4_unicast", False, "on"),
+            ("l2vpn-evpn", "off", "afi_l2vpn_evpn", False, "on"),
+        )
+
+        def value(field):
+            (d,) = [
+                p
+                for p in self.vapi.bgp_peer_config_dump()
+                if str(p.remote_addr) == ip
+            ]
+            return getattr(d, field)
+
+        settings = lambda: cli("show bgp peer-groups").count("Setting:")
+        n = settings()
+        for opt, val, field, want, back in steps:
+            before = value(field)
+            self.assertNotEqual(before, want, opt)
+            cli(f"bgp peer {opt} {ip} {val}")
+            self.assertEqual(value(field), want, opt)
+            cli(f"bgp peer {opt} {ip} {back}")
+            self.assertEqual(value(field), before, opt)
+            one = f"{opt} {val}".strip()
+            for add, again in ((one, f"set {one}"), (f"set {one}", one)):
+                cli(f"bgp peer-group OPT config {add}")
+                self.assertEqual(value(field), want, f"group: {add}")
+                cli(f"bgp peer-group OPT config {again}")
+                self.assertEqual(settings(), n + 1, again)
+                cli(f"bgp peer-group OPT unconfig {again}")
+                self.assertEqual(settings(), n, again)
+                cli(f"bgp peer {opt} {ip} {back}")
+        for bad in (
+            f"local-pref {ip}",
+            f"local-pref {ip} x",
+            f"next-hop-self {ip} maybe",
+            f"allowas-in {ip} 1 local-pref 5",
+            "local-pref 5",
+            "local-pref 10.39.39.87 5",
+        ):
+            self._cli_err(f"bgp peer {bad}")
+        self.assertEqual((value("local_pref"), value("allowas_in")), (100, 0))
 
     def _cli_err(self, c):
         try:

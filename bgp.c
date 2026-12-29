@@ -818,7 +818,7 @@ bgp_ctl_peer_set_options (ip46_address_t *addr, bgp_ctl_peer_opts_t *o)
 
 /* [local-pref <n>] [next-hop-self [on|off]] [enforce-first-as on|off]
  * [allowas-in <0-10>] [update-source <address>|<interface>|none], shared by
- * "bgp peer add" and "bgp peer set". */
+ * "bgp peer add", "bgp peer set" and "bgp peer <option>". */
 static int
 bgp_unformat_peer_opt (unformat_input_t *input, bgp_ctl_peer_opts_t *o)
 {
@@ -874,6 +874,45 @@ BGP_CLI (bgp_peer_set_command, "bgp peer set",
     return clib_error_return (0, "nothing to set");
   return bgp_ctl_peer_set_options (&addr, &o);
 }
+
+/* "bgp peer <option> <addr> <value>": one option of "bgp peer set" */
+static clib_error_t *
+bgp_peer_opt_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_command_t *cmd)
+{
+  ip46_address_t addr = { 0 };
+  bgp_ctl_peer_opts_t o = { 0 };
+  unformat_input_t in;
+  u8 *value = 0;
+  clib_error_t *err = 0;
+
+  if (!unformat (input, "%U", unformat_bgp_addr, &addr))
+    return clib_error_return (0, "remote address required");
+  if (!unformat (input, "%U", unformat_line, &value))
+    value = 0;
+  unformat_init_vector (&in,
+			format (0, "%s %v", cmd->path + sizeof ("bgp peer ") - 1, value));
+  if (!bgp_unformat_peer_opt (&in, &o) || unformat_check_input (&in) != UNFORMAT_END_OF_INPUT)
+    err = bgp_cli_unknown (&in);
+  unformat_free (&in);
+  vec_free (value);
+  return err ? err : bgp_ctl_peer_set_options (&addr, &o);
+}
+
+#define BGP_PEER_OPT_CLI(name, opt, values)                                                        \
+  VLIB_CLI_COMMAND (name, static) = {                                                              \
+    .path = "bgp peer " opt,                                                                       \
+    .short_help = "bgp peer " opt " <addr> " values,                                               \
+    .function = bgp_peer_opt_command_fn,                                                           \
+  }
+
+BGP_PEER_OPT_CLI (bgp_peer_local_pref_command, "local-pref", "<n>");
+BGP_PEER_OPT_CLI (bgp_peer_next_hop_self_command, "next-hop-self", "[on|off]");
+BGP_PEER_OPT_CLI (bgp_peer_first_as_command, "enforce-first-as", "on|off");
+BGP_PEER_OPT_CLI (bgp_peer_allowas_in_command, "allowas-in", "<0-10>");
+BGP_PEER_OPT_CLI (bgp_peer_update_source_command, "update-source",
+		  "<address>|<interface>|none");
+BGP_PEER_OPT_CLI (bgp_peer_ipv4_unicast_command, "ipv4-unicast", "on|off");
+BGP_PEER_OPT_CLI (bgp_peer_l2vpn_evpn_command, "l2vpn-evpn", "on|off");
 
 /* Cease/Administrative Reset, routes removed, reconnect after 5 s. NULL:
  * every session that is not Idle. */

@@ -292,6 +292,18 @@ bgp_peer_group_keys_changed (u32 gi, u8 *setting)
       }
 }
 
+/* The same setting? "set next-hop-self on" is "next-hop-self on" */
+static int
+bgp_peer_group_setting_eq (u8 *a, u8 *b)
+{
+  static const char set[] = "set ";
+  u32 n = sizeof (set) - 1, na = vec_len (a), nb = vec_len (b);
+  u32 i = na > n && !memcmp (a, set, n) ? n : 0;
+  u32 j = nb > n && !memcmp (b, set, n) ? n : 0;
+
+  return na - i == nb - j && !memcmp (a + i, b + j, na - i);
+}
+
 /* A setting for the group and all its members ("route-reflector-client on");
  * is_add 0 takes it out of the group, the members keep it */
 clib_error_t *
@@ -307,8 +319,7 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
   if (!vec_len (setting))
     return clib_error_return (0, "setting required");
   vec_foreach_index (i, g->settings)
-    if (vec_len (g->settings[i]) == vec_len (setting) &&
-	!memcmp (g->settings[i], setting, vec_len (setting)))
+    if (bgp_peer_group_setting_eq (g->settings[i], setting))
       break;
   if (!is_add)
     {

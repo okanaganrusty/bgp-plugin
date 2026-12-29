@@ -592,12 +592,12 @@ bgp route-policy TO-PRIMARY seq 20 permit set med 50
 bgp peer filter 10.1.0.2 out route-policy TO-PRIMARY
 ```
 
-For an iBGP peer that can't reach our eBGP next hops, use `bgp peer set <ip>
-next-hop-self`, or `set next-hop self` in a route-policy for some routes only.
+For an iBGP peer that can't reach our eBGP next hops, use `bgp peer
+next-hop-self <ip>`, or `set next-hop self` in a route-policy for some routes only.
 Both give the address of the peer's `update-source` when it has one:
 
 ```
-bgp peer set 10.1.0.2 update-source loop0
+bgp peer update-source 10.1.0.2 loop0
 bgp route-policy TO-PRIMARY seq 20 permit set next-hop self
 ```
 
@@ -1116,6 +1116,7 @@ the address, and per-peer settings. A setting is a `bgp peer` command without
 vpp# bgp peer-group LEAVES remote-as 65010 hold-time 90
 vpp# bgp peer-group LEAVES config default-originate ipv4-unicast
 vpp# bgp peer-group LEAVES config filter route-policy in LEAF-IN
+vpp# bgp peer-group LEAVES config update-source loop0
 vpp# bgp peer-group LEAVES member 10.0.0.2           # a static member
 vpp# bgp listen range 10.1.0.0/16 peer-group LEAVES limit 100
 vpp# show bgp peer-groups
@@ -1126,7 +1127,8 @@ vpp# show bgp peer-groups
   static member starts at once while BGP is enabled.
 - **A setting added to the group goes to every member at once.** If a member
   refuses it, the group does not keep it. `config` again with the same text
-  does nothing. `unconfig <setting>` takes it out of the group; the members
+  does nothing (`set update-source loop0` is the same as `update-source
+  loop0`). `unconfig <setting>` takes it out of the group; the members
   keep it. A member can have its own settings; a later group setting of the
   same kind replaces them.
 - **Checked at once:** options and settings that a peer would refuse are
@@ -1903,7 +1905,7 @@ stay on.
 
 ```
 vpp# bgp peer add remote 10.0.0.5 remote-as 65005 l2vpn-evpn off   # IPv4 only
-vpp# bgp peer set 10.0.0.2 ipv4-unicast off                        # EVPN only
+vpp# bgp peer ipv4-unicast 10.0.0.2 off                            # EVPN only
 vpp# clear bgp session 10.0.0.2                                    # renegotiate now
 ```
 
@@ -1933,7 +1935,8 @@ shows "internal link" or "external link", and `bgp_peer_dump` has
 | IPv4 next hop of re-advertised routes | our address | unchanged, unless `next-hop-self`; both: or as a route-policy sets it |
 | IPv4 routes learned from the peer | sent to other peers | not sent to other iBGP peers (split horizon), except by route reflection |
 
-Per-peer settings, on `bgp peer add` or changed later with `bgp peer set`:
+Per-peer settings, on `bgp peer add` or changed later with `bgp peer <setting>
+<ip> <value>`, or several at once with `bgp peer set <ip>`:
 
 | Setting | Default | Meaning |
 |---|---|---|
@@ -1944,7 +1947,8 @@ Per-peer settings, on `bgp peer add` or changed later with `bgp peer set`:
 
 ```
 vpp# bgp peer add remote 10.0.0.9 remote-as 65000 local-pref 200 next-hop-self
-vpp# bgp peer set 10.0.0.2 enforce-first-as off allowas-in 1
+vpp# bgp peer allowas-in 10.0.0.2 1
+vpp# bgp peer set 10.0.0.2 enforce-first-as off allowas-in 1       # both
 ```
 
 A route that fails the AS loop or leftmost-AS check is **treated as
@@ -1990,8 +1994,8 @@ vpp# create loopback interface
 vpp# set interface ip address loop0 10.255.0.1/32
 vpp# set interface state loop0 up
 vpp# bgp peer add remote 10.255.0.2 remote-as 65002 update-source loop0
-vpp# bgp peer set 10.255.0.2 update-source 10.255.0.1   # or by address
-vpp# bgp peer set 10.255.0.2 update-source none    # back to the default
+vpp# bgp peer update-source 10.255.0.2 10.255.0.1   # or by address
+vpp# bgp peer update-source 10.255.0.2 none         # back to the default
 ```
 
 - **Source address:** the address, or the interface's first address of the
@@ -2502,6 +2506,7 @@ through the dumps and the CLI.
 | `bgp local-as <asn>`, `bgp router-id <ip>` | Global identity. Peers without their own local-as use the global AS, also after it changes: their sessions then restart (Cease 6/6). |
 | `bgp peer add remote <ip> remote-as <asn> [local-as <asn>] [local <ip>] [update-source <ip>\|<if>] [interface <if>] [mode active\|passive] [hold-time <s>] [connect-retry <s>] [local-pref <n>] [next-hop-self] [enforce-first-as on\|off] [allowas-in <0-10>]` | Add a peer. It doesn't need a route yet: a missing route is a warning, and the session connects once there is one. iBGP if remote-as = local AS. |
 | `bgp peer set <ip> [local-pref <n>] [next-hop-self [on\|off]] [enforce-first-as on\|off] [allowas-in <0-10>] [update-source <ip>\|<if>\|none] [ipv4-unicast on\|off] [l2vpn-evpn on\|off]` | Change iBGP / eBGP settings, the session source and address families |
+| `bgp peer local-pref\|next-hop-self\|enforce-first-as\|allowas-in\|update-source\|ipv4-unicast\|l2vpn-evpn <ip> <value>` | One of these settings, without `set` |
 | `bgp peer connect\|enable\|disable\|delete <ip>` | Peer lifecycle |
 | `bgp peer mode <ip> active\|passive` | Change the connection mode |
 | `bgp peer add-path <ip> l2vpn-evpn receive\|send\|both\|disable` | ADD-PATH, applied on the next session |
