@@ -48,9 +48,9 @@ bgp_peer_group_drop (ip46_address_t *addr)
   clib_error_free (err);
 }
 
-/* Runs one CLI line; the error, if any, with the line */
+/* Runs one CLI line; the error, if any, with shown (0: the line) */
 static clib_error_t *
-bgp_peer_group_run (u8 *line)
+bgp_peer_group_run (u8 *line, u8 *shown)
 {
   unformat_input_t in;
   u8 *out = 0;
@@ -64,7 +64,8 @@ bgp_peer_group_run (u8 *line)
   if (rv)
     {
       vec_dec_len (line, 1);
-      err = clib_error_return (0, "'%U': %v", format_bgp_cfg_line, line, out);
+      err = clib_error_return (0, "'%U': %v", format_bgp_cfg_line,
+			       shown ? shown : line, out);
     }
   vec_free (out);
   vec_free (line);
@@ -73,13 +74,14 @@ bgp_peer_group_run (u8 *line)
 
 /* "bgp peer <verb> <addr> <rest>" for the setting "<verb> <rest>" */
 static clib_error_t *
-bgp_peer_group_apply_line (u8 *setting, ip46_address_t *addr)
+bgp_peer_group_apply_line (u8 *setting, ip46_address_t *addr, u8 *shown)
 {
   u8 *sp = memchr (setting, ' ', vec_len (setting));
   u32 n = sp ? sp - setting : vec_len (setting);
 
   return bgp_peer_group_run (format (0, "bgp peer %.*s %U%.*s", n, setting, format_bgp_addr, addr,
-				     vec_len (setting) - n, setting + n));
+				     vec_len (setting) - n, setting + n),
+			     shown);
 }
 
 u32
@@ -104,7 +106,7 @@ bgp_peer_group_apply (bgp_peer_group_t *g, ip46_address_t *addr)
 
   /* a setting may change the group vector (it does not now): by index */
   for (i = 0; i < vec_len (bm->peer_groups[gi - 1].settings); i++)
-    if ((err = bgp_peer_group_apply_line (bm->peer_groups[gi - 1].settings[i], addr)))
+    if ((err = bgp_peer_group_apply_line (bm->peer_groups[gi - 1].settings[i], addr, 0)))
       {
 	bgp_peer_group_drop (addr);
 	return err;
@@ -147,6 +149,73 @@ bgp_peer_group_join (bgp_peer_group_t *g, ip46_address_t *addr, u8 dynamic)
       return err;
     }
   return 0;
+}
+
+/* Would a member take these options and, after the settings, this new one (0:
+ * none)? Tried on a peer that nobody sees: passive, dynamic (the listener does
+ * not change for it), and gone before this returns. The group may be for one
+ * address family only, so either will do. */
+static clib_error_t *
+bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
+{
+  static const ip46_address_t probe[2] = {
+    { .pad = { 0, 0, 0 }, .ip4.as_u8 = { 240, 0, 0, 1 } },
+    { .ip6.as_u8 = { [0] = 0x01, [15] = 1 } }, /* 100::1, RFC 6666 */
+  };
+  bgp_main_t *bm = bgp_get_main ();
+  clib_error_t *err = 0, *first = 0;
+  u8 first_added = 0, ok = 0, **l;
+
+  if (vec_len (bm->peers) >= BGP_MAX_PEERS)
+    return 0; /* no room to try it */
+  bgp_main_thread_lock ();
+  for (int i = 0; i < 2; i++)
+    {
+      ip46_address_t addr = probe[i];
+      u8 added = 0;
+      bgp_ctl_peer_t a;
+      unformat_input_t in;
+
+      if (bgp_peer_lookup (&addr))
+	continue;
+      unformat_init_vector (&in, format (0, "%v remote %U mode passive", options, format_bgp_addr,
+					 &addr));
+      err = bgp_peer_add_unformat (&in, &a);
+      unformat_free (&in);
+      a.dynamic = 1;
+      if (!err && !(err = bgp_ctl_peer_add (&a)))
+	{
+	  added = 1;
+	  vec_foreach (l, settings)
+	    {
+	      /* taken before; if not any more, it is not this one's fault */
+	      clib_error_t *e = bgp_peer_group_apply_line (*l, &addr, *l);
+	      clib_error_free (e);
+	    }
+	  if (setting)
+	    err = bgp_peer_group_apply_line (setting, &addr, setting);
+	  if (bgp_peer_lookup (&addr))
+	    bgp_peer_group_drop (&addr);
+	}
+      if (!err)
+	{
+	  ok = 1;
+	  break;
+	}
+      /* The error of the family that got further */
+      if (!first || (added && !first_added))
+	{
+	  clib_error_free (first);
+	  first = err;
+	  first_added = added;
+	}
+      else
+	clib_error_free (err);
+    }
+  bgp_main_thread_unlock ();
+  if (ok)
+    clib_error_free (first);
+  return first; /* 0 after clib_error_free */
 }
 
 clib_error_t *
@@ -192,6 +261,9 @@ bgp_ctl_peer_group_add_del (u8 *name, u8 *options, u8 is_add)
 			      "peer group %v has members: its 'bgp peer "
 			      "add' options cannot change",
 			      name);
+  clib_error_t *err = bgp_peer_group_try (options, 0, 0);
+  if (err)
+    return err;
   bgp_main_thread_lock ();
   if (!g)
     {
@@ -250,12 +322,15 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
     }
   if (i < vec_len (g->settings))
     return 0;
+  /* There may be no member to refuse it */
+  if ((err = bgp_peer_group_try (g->options, g->settings, setting)))
+    return err;
   /* Members first: a setting that a member refuses is not kept */
   vec_foreach (p, bm->peers)
     if (p->group == gi)
       vec_add1 (addrs, p->remote_addr);
   vec_foreach (a, addrs)
-    if ((err = bgp_peer_group_apply_line (setting, a)))
+    if ((err = bgp_peer_group_apply_line (setting, a, 0)))
       break;
   vec_free (addrs);
   if (err)

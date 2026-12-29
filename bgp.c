@@ -439,7 +439,8 @@ BGP_CLI (bgp_disable_command, "bgp disable", "bgp disable") { return bgp_disable
  * Checks IP address validity, reachability via FIB, and reserved addresses
  */
 static clib_error_t *
-bgp_validate_peer_config (ip46_address_t *remote_addr, u32 remote_as, ip46_address_t *local_addr)
+bgp_validate_peer_config (ip46_address_t *remote_addr, u32 remote_as, ip46_address_t *local_addr,
+			  u8 dynamic)
 {
   if (local_addr && ip46_address_is_ip4 (local_addr) != ip46_address_is_ip4 (remote_addr))
     return clib_error_return (0, "the local address is not of the peer's "
@@ -481,7 +482,7 @@ bgp_validate_peer_config (ip46_address_t *remote_addr, u32 remote_as, ip46_addre
   /* Is there a route to the peer in the main table, and is it resolved? Not an
    * error: a control plane may provision the peer before the
    * underlay route exists, and the session keeps retrying until it does. */
-  if (bgp_addr_egress (remote_addr) == ~0)
+  if (!dynamic && bgp_addr_egress (remote_addr) == ~0)
     vlib_log_warn (bgp_get_main ()->log_class,
 		   "peer %U: no resolved route in the FIB yet; the session "
 		   "connects once there is one",
@@ -559,7 +560,8 @@ bgp_ctl_peer_add (bgp_ctl_peer_t *a)
     return clib_error_return (0, "at least one address family (ipv4-unicast, "
 				 "l2vpn-evpn) is required");
   if ((err = bgp_validate_peer_config (&a->remote, a->remote_as,
-				       ip46_address_is_zero (&a->local) ? NULL : &a->local)) ||
+				       ip46_address_is_zero (&a->local) ? NULL : &a->local,
+				       a->dynamic)) ||
       (err = bgp_source_check (&a->remote, &a->update_source)))
     return err;
 

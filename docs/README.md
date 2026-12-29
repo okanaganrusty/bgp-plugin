@@ -1129,6 +1129,9 @@ vpp# show bgp peer-groups
   does nothing. `unconfig <setting>` takes it out of the group; the members
   keep it. A member can have its own settings; a later group setting of the
   same kind replaces them.
+- **Checked at once:** options and settings that a peer would refuse are
+  refused for the group, also while it has no members. What they name (an
+  interface, for example) must exist by then.
 - **The options can't change** while the group has members.
 - **Dynamic neighbors:** a connection from an address that is not a peer, in
   a listen range, makes a passive member of the range's group. It gets the

@@ -3512,8 +3512,11 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
             self.wait_for(
                 lambda: ip not in self.vapi.cli("show bgp peers"), 20, "not removed"
             )
-        # A setting that fails: no neighbor, and the connection is closed
-        self.vapi.cli("bgp peer-group DYN config filter in prefix-list X bogus")
+        # A setting that fails later on (its loopback is gone): no neighbor,
+        # and the connection is closed
+        lo = self.vapi.cli("create loopback interface").strip()
+        self.vapi.cli(f"bgp peer-group DYN config set update-source {lo}")
+        self.vapi.cli(f"loopback delete-interface intfc {lo}")
         f.cmd("connect", peer=self.VPP_IP)
         self.wait_for(
             lambda: "refused" in self.vapi.cli("show bgp peer-groups")
@@ -3938,6 +3941,35 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         c.cmd("bmp_start", port=1792)
         cli(f"bgp bmp station {c.ip} port 1792 retry 1")
         self.wait_for(lambda: up(1792), 10, "not the new port")
+
+
+    def test_84_group_settings_checked(self):
+        """Options and settings that no member would take are refused also
+        when the group has no members; those for one address family are not.
+        Nothing is left of the check."""
+        cli = self.vapi.cli
+        peers = lambda: [str(p.remote_addr) for p in self.vapi.bgp_peer_dump()]
+        before = peers()
+        self.assertIn("bogus", self._cli_err("bgp peer-group CHK remote-as 65020 bogus"))
+        self.assertNotIn("CHK", cli("show bgp peer-groups"))
+        cli("bgp peer-group CHK remote-as 65020")
+        self.addCleanup(cli, "bgp peer-group CHK del")
+        for bad in (
+            "no-such-thing 5",
+            "filter in prefix-list X bogus",
+            "mrai",
+            "set update-source nosuch0",
+            "graceful-restart on restart-time 5000",
+        ):
+            out = self._cli_err(f"bgp peer-group CHK config {bad}")
+            self.assertIn(bad, out)
+        for good in ("mrai 5", "ipv6-unicast on", "ttl-security hops 1"):
+            cli(f"bgp peer-group CHK config {good}")
+        out = cli("show bgp peer-groups")
+        self.assertEqual(out.count("Setting:"), 3, out)
+        self.assertEqual(peers(), before)
+        cli("bgp peer-group CHK6 remote-as 65020 local 2001:db8::1")
+        cli("bgp peer-group CHK6 del")
 
 
     def _cli_quiet(self, c):
