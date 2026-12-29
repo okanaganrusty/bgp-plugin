@@ -194,17 +194,19 @@ bgp_peer_group_base_copy (bgp_peer_config_t *peer)
 /* A member with these options, these settings and then this new one (0: none):
  * a peer that nobody sees, not enabled, dynamic (the listener does not change
  * for it), and gone before this returns. added: the options were taken. base: a
- * copy of its configuration. */
+ * copy of its configuration. like: this member instead, with what it has of its
+ * own that a setting can be refused for. */
 static clib_error_t *
 bgp_peer_group_probe (u8 *options, u8 **settings, u8 *setting, int is_ip6, u8 *added,
-		      bgp_peer_config_t **base)
+		      bgp_peer_config_t **base, ip46_address_t *like)
 {
   static const ip46_address_t probe[2] = {
     { .pad = { 0, 0, 0 }, .ip4.as_u8 = { 240, 0, 0, 1 } },
     { .ip6.as_u8 = { [0] = 0x01, [15] = 1 } }, /* 100::1, RFC 6666 */
   };
   ip46_address_t addr = probe[is_ip6];
-  bgp_peer_config_t *peer;
+  bgp_peer_config_t *peer, *m;
+  bgp_tcp_key_t *k;
   clib_error_t *err;
   unformat_input_t in;
   bgp_ctl_peer_t a;
@@ -228,6 +230,15 @@ bgp_peer_group_probe (u8 *options, u8 **settings, u8 *setting, int is_ip6, u8 *a
 	  /* taken before; if not any more, it is not this one's fault */
 	  clib_error_t *e = bgp_peer_group_apply_line (*l, &addr, *l);
 	  clib_error_free (e);
+	}
+      if (like && (m = bgp_peer_lookup (like)) && (peer = bgp_peer_lookup (&addr)))
+	{
+	  peer->afi_ipv4_unicast = m->afi_ipv4_unicast;
+	  peer->afi_ipv6_unicast = m->afi_ipv6_unicast;
+	  peer->afi_l2vpn_evpn = m->afi_l2vpn_evpn;
+	  peer->tcp_keys = vec_dup (m->tcp_keys);
+	  vec_foreach (k, peer->tcp_keys)
+	    k->secret = vec_dup (k->secret);
 	}
       if (setting)
 	err = bgp_peer_group_apply_line (setting, &addr, setting);
@@ -254,7 +265,7 @@ bgp_peer_group_base (bgp_peer_group_t *g, u8 is_ip6)
 
   if (g->base[is_ip6])
     return g->base[is_ip6];
-  err = bgp_peer_group_probe (g->options, g->settings, 0, is_ip6, &added, &base);
+  err = bgp_peer_group_probe (g->options, g->settings, 0, is_ip6, &added, &base, 0);
   clib_error_free (err);
   return bgp_get_main ()->peer_groups[gi].base[is_ip6] = base;
 }
@@ -269,7 +280,7 @@ bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
 
   for (int i = 0; i < 2; i++)
     {
-      if (!(err = bgp_peer_group_probe (options, settings, setting, i, &added, 0)))
+      if (!(err = bgp_peer_group_probe (options, settings, setting, i, &added, 0, 0)))
 	{
 	  clib_error_free (first);
 	  return 0;
@@ -285,6 +296,23 @@ bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
 	clib_error_free (err);
     }
   return first;
+}
+
+/* Would this member take the setting, with what it has of its own? */
+static clib_error_t *
+bgp_peer_group_try_member (ip46_address_t *member, u8 *setting)
+{
+  u8 *options = format (0, "remote-as 1"), added;
+  clib_error_t *err, *e;
+
+  err =
+    bgp_peer_group_probe (options, 0, setting, !ip46_address_is_ip4 (member), &added, 0, member);
+  vec_free (options);
+  if (!err)
+    return 0;
+  e = clib_error_return (0, "member %U: %U", format_bgp_addr, member, format_clib_error, err);
+  clib_error_free (err);
+  return e;
 }
 
 clib_error_t *
@@ -497,10 +525,14 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
   /* There may be no member to refuse it */
   if ((err = bgp_peer_group_try (g->options, g->settings, setting)))
     goto done;
-  /* Members first: a setting that a member refuses is not kept */
+  /* Members first: a setting that a member refuses is not kept, and no other
+   * member gets it */
   vec_foreach (p, bm->peers)
     if (p->group == gi)
       vec_add1 (addrs, p->remote_addr);
+  vec_foreach (a, addrs)
+    if ((err = bgp_peer_group_try_member (a, setting)))
+      goto done;
   vec_foreach (a, addrs)
     if ((err = bgp_peer_group_apply_line (setting, a, 0)))
       goto done;

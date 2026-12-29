@@ -1174,7 +1174,8 @@ vpp# show bgp peer-groups
   <options>` and then each setting. If one fails, the member is not made. A
   static member starts at once while BGP is enabled.
 - **A setting added to the group goes to every member at once.** If a member
-  refuses it, the group does not keep it. A new value replaces the old one:
+  refuses it, the error names the member, no member is changed, and the group
+  does not keep it. A new value replaces the old one:
   after `mrai 5`, `mrai 10` leaves only `mrai 10`. Settings with several parts
   (`filter`, `tcp-ao`, `max-routes`, `add-path` and so on) are all kept, and the
   last one that applies wins. `config` again with the same text does nothing,

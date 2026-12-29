@@ -18,6 +18,7 @@ Four scripted peers (bgp_test_lib.MultiSpeakerTopology), VPP in AS 65000:
 Requirements: root (network namespaces) and python3.
 """
 
+import ipaddress
 import os
 import re
 import struct
@@ -4069,6 +4070,80 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         ):
             self._cli_err(f"bgp peer {bad}")
         self.assertEqual((value("local_pref"), value("allowas_in")), (100, 0))
+
+    def test_88_bmp_ipv6_next_hop(self):
+        """The BMP table dump has an IPv4 route's IPv6 next hop (RFC 8950)."""
+        cli = self.vapi.cli
+        b, e = self.s["b"], self.s["e"]
+        self.v6_setup()
+        self.addCleanup(self.reset_peer, "b", True, ext_nh=False)
+        self.addCleanup(cli, f"bgp peer extended-nexthop {b.ip} off")
+        cli(f"bgp peer extended-nexthop {b.ip} on")
+        self.reset_peer("b", True, ext_nh=True)
+        v6, v4 = "100.188.1.0/24", "100.188.2.0/24"
+        self.addCleanup(b.cmd, "ipv4_v6nh", op="del", prefix=v6)
+        b.cmd("ipv4_v6nh", op="add", prefix=v6, nexthop=self.V6["b"], as_path=[65002])
+        self.addCleanup(b.withdraw, v4)
+        b.add(v4, as_path=[65002])
+        self.wait_for(
+            lambda: "b" in self.paths(v6) and "b" in self.paths(v4), 20, "no routes"
+        )
+        e.cmd("bmp_start", port=1795)
+        self.addCleanup(self._cli_quiet, f"bgp bmp station {e.ip} del")
+        cli(f"bgp bmp station {e.ip} port 1795 retry 2")
+
+        def dump():
+            return [
+                m
+                for m in e.cmd("bmp_received")["messages"]
+                if m["type"] == "rm" and m["peer"] == b.ip and m["post_policy"]
+            ]
+
+        self.wait_for(
+            lambda: any(v4 in m["prefixes"] for m in dump())
+            and any(m.get("nlri") == "1864bc01" for m in dump()),
+            20,
+            lambda: f"not in the dump: {dump()}",
+        )
+        (m,) = [m for m in dump() if m.get("nlri") == "1864bc01"]
+        self.assertEqual((m["afi"], m["safi"], m["as_path"]), (1, 1, [65002]))
+        self.assertEqual(m["nexthop"], ipaddress.IPv6Address(self.V6["b"]).packed.hex())
+        self.assertNotIn("3", m["attrs"], "NEXT_HOP next to MP_REACH_NLRI")
+        (m,) = [m for m in dump() if v4 in m["prefixes"]]
+        self.assertIn("3", m["attrs"])
+
+    def test_89_group_setting_all_or_none(self):
+        """A setting that one member refuses changes no member."""
+        cli = self.vapi.cli
+        ips = ["10.39.39.89", "2001:db8:89::9", "10.39.39.90"]
+        cli("bgp peer-group ALL remote-as 65020 mode passive")
+        self.addCleanup(cli, "bgp peer-group ALL del")
+        for ip in ips:
+            cli(f"bgp peer-group ALL member {ip}")
+            self.addCleanup(cli, f"bgp peer delete {ip}")
+        cli(f"bgp peer l2vpn-evpn {ips[2]} off")
+
+        def state():
+            return [
+                p._replace(context=0)
+                for p in self.vapi.bgp_peer_config_dump()
+                if str(p.remote_addr) in ips
+            ]
+
+        before = state()
+        groups = cli("show bgp peer-groups")
+        config = cli("show bgp config")
+        # Not of the IPv6 member's family; the last family of the third
+        for bad, who in (
+            (f"update-source {self.VPP_IP}", ips[1]),
+            ("ipv4-unicast off", ips[2]),
+        ):
+            self.assertIn(who, self._cli_err(f"bgp peer-group ALL config {bad}"))
+            self.assertEqual(state(), before, bad)
+            self.assertEqual(cli("show bgp peer-groups"), groups)
+            self.assertEqual(cli("show bgp config"), config)
+        cli("bgp peer-group ALL config mrai 7")
+        self.assertEqual(cli("show bgp config").count("mrai 7"), 1)
 
     def test_87_group_setting_replaced(self):
         """A new value of a group setting replaces the old one, and the old
