@@ -276,19 +276,38 @@ static u8 *
 bmp_ipv4_update (bgp_session_t *s, bgp_rib_prefix_t *rp, bgp_rib_entry_t *e)
 {
   u8 *u = bmp_update_begin (e->origin, e->as_path, e->confed_len);
+  u8 nh6 = !ip6_address_is_zero (&e->next_hop6), bytes = (rp->prefix_len + 7) / 8;
 
-  u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_NEXT_HOP,
-			clib_net_to_host_u32 (e->next_hop.as_u32));
+  if (!nh6)
+    u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_NEXT_HOP,
+			  clib_net_to_host_u32 (e->next_hop.as_u32));
   if (e->med)
     u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_OPTIONAL, BGP_ATTR_MED, e->med);
   if (e->from_ibgp || bgp_session_is_confed (s))
     u = bmp_put_u32_attr (u, BGP_ATTR_FLAG_TRANSITIVE, BGP_ATTR_LOCAL_PREF, e->local_pref);
   vec_append (u, e->pass_attrs);
-  bmp_update_attrs_end (u);
+  if (nh6)
+    {
+      /* MP_REACH_NLRI with an IPv6 next hop (RFC 8950), the NLRI in it */
+      u8 a[7] = { BGP_ATTR_FLAG_OPTIONAL,
+		  BGP_ATTR_MP_REACH_NLRI,
+		  4 + 16 + 1 + (s->addpath_rx_ipv4 ? 4 : 0) + 1 + bytes,
+		  0,
+		  BGP_AFI_IPV4,
+		  BGP_SAFI_UNICAST,
+		  16 };
+      vec_add (u, a, 7);
+      vec_add (u, (u8 *) &e->next_hop6, 16);
+      vec_add1 (u, 0);
+    }
+  else
+    bmp_update_attrs_end (u);
   if (s->addpath_rx_ipv4)
     u = bmp_put_path_id (u, e->path_id);
   vec_add1 (u, rp->prefix_len);
-  vec_add (u, (u8 *) &rp->prefix, (rp->prefix_len + 7) / 8);
+  vec_add (u, (u8 *) &rp->prefix, bytes);
+  if (nh6)
+    bmp_update_attrs_end (u);
   return u;
 }
 
