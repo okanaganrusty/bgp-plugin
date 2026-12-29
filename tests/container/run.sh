@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Run BGP test suites inside the test container (after build.sh). Run by
 # "run_tests.sh --docker".
 #

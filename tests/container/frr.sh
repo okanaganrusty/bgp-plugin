@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Put FRR into a test container, for test_bgp_frr.py and the lab. Run by
 # "run_tests.sh --docker" where Docker runs; does nothing if FRR is there.
 #

@@ -1,5 +1,6 @@
 #!/usr/bin/python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Minimal `ip` stand-in (pyroute2) for a container without iproute2.
 
 Covers only what VPP's test helpers and the BGP tests run:

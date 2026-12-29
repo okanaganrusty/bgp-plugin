@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """show bgp config: the configuration as CLI commands, whatever it came from.
 
 A VPP gets a configuration that uses every configuration command. What "show

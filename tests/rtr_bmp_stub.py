@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """RPKI-RTR cache (RFC 8210 / 6810) and BMP station (RFC 7854) stubs for the
 BGP plugin tests. Driven by bgp_evpn_speaker.py commands:
 

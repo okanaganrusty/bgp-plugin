@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """BGP binary API: provisioning everything a control plane needs.
 
 Every configuration call is checked through the API dumps and, where it

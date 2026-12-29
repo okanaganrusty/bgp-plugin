@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Apply this repository's patch set for a VPP tree's release to that tree, in
 # name order. A patch already in the tree is skipped; one that does not apply
 # stops the script (nothing after it is applied).

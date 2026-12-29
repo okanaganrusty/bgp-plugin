@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Interoperation with FRR: IPv4 and IPv6 sessions, unicast of both families,
 policies on both sides, EVPN with traffic through a Linux VXLAN device, TCP-MD5,
 TTL security and BFD.

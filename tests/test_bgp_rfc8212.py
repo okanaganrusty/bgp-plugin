@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Filters fail closed: RFC 8212, and filters that name an undefined list.
 
 Four peers (bgp_test_lib.MultiSpeakerTopology), VPP in AS 65000: a, b and c

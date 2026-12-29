@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Smoke and stress: limits, memory exhaustion, leaks, peer disable.
 
 Four scripted peers (bgp_test_lib.MultiSpeakerTopology) push IPv4 unicast

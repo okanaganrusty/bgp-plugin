@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Two VPP instances peering with each other (topology: bgp_pair_lib.py).
 
 The other suites check VPP against a scripted speaker or GoBGP. Here both ends

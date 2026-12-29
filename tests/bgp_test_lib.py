@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Shared harness for the BGP plugin tests that use the scripted speaker.
 
 SpeakerTopology is a mixin for VppTestCase classes. setUpClass creates a

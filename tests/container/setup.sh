@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # One-time toolchain for building VPP and running the BGP tests inside a
 # Debian/Ubuntu container. Run by "run_tests.sh --docker"; safe to re-run
 # (each step is skipped when already done).

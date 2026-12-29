@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """The address family summary of "show bgp", and bgp_family_dump: routes and
 paths learned per family, EVPN by route type. Two speakers (a, b) send the
 same prefixes, so that routes and paths differ."""

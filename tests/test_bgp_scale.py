@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """EVPN scale smoke test: many VXLAN tunnels, MACs and EVPN path changes.
 
 A scripted BGP speaker (bgp_evpn_speaker.py) in a network namespace peers

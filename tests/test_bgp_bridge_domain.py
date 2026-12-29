@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """Bridge domains that are created and deleted while BGP runs.
 
 The session and the remote PEs' routes stay up all the time. VPP refuses to

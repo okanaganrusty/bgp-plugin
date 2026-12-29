@@ -69,4 +69,5 @@ The suites, and what each one covers, are in
 
 ## Licence
 
-Apache License 2.0, see [LICENSE](LICENSE).
+Copyright (c) 2026 Russell McConnachie. Apache License 2.0, see
+[LICENSE](LICENSE).

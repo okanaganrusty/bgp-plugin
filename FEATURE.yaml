@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 name: bgp_evpn
 description: BGP speaker with L2VPN EVPN over VXLAN and MPLS; programs tunnels, L2FIB and EVPN routes from received routes
 maintainer: Russell McConnachie

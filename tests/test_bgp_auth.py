@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """TCP-MD5 (RFC 2385) and TCP-AO (RFC 5925) of the sessions.
 
   TestBGPAuth      against the Linux kernel: the scripted speakers set the

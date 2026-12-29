@@ -1,5 +1,6 @@
 /*
  * SPDX-License-Identifier: Apache-2.0
+ * Copyright (c) 2026 Russell McConnachie
  */
 
 #ifndef included_bgp_h

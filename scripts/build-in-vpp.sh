@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Build VPP with this plugin, from this repository alone:
 #
 #   scripts/build-in-vpp.sh <vpp-tree> [options]
@@ -25,7 +26,7 @@ while [ $# -gt 0 ]; do
     --skip) skip+=("$2"); shift 2 ;;
     --release) target=build-release; shift ;;
     --no-build) build=0; shift ;;
-    -h|--help) sed -n '3,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '4,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done

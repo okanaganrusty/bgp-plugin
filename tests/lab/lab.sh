@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # A long-running BGP lab in the test container: two VPPs, a GoBGP and an
 # FRR peer.
 #
@@ -366,5 +367,5 @@ EOF
     vppctl a show bgp | grep "Refused connections" ;;
   gobgp) shift; ip netns exec lab-gobgp gobgp "$@" ;;
   vtysh) shift; ip netns exec lab-frr chroot "$FRR" vtysh -N lab "$@" ;;
-  *) sed -n '3,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '4,/^set -euo/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Build VPP with the BGP plugin inside the test container, and create the
 # test virtualenv. Run by "run_tests.sh --docker" after setup.sh.
 #

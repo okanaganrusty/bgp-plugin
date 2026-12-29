@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """BGP protocol tests against the scripted speaker (no GoBGP needed).
 
 Everything here is deterministic: the speaker sends exactly the routes,

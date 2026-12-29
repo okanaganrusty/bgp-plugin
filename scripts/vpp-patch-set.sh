@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Print the patch set (a patches/ subdirectory) for a VPP tree: the VPP release
 # its ref belongs to: from the tag or the stable branch name, or from
 # "git describe" for another branch or a commit.

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """iBGP / eBGP peers, connection mode and session source, against the
 scripted speaker (no GoBGP needed).
 

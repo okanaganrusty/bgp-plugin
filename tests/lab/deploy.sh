@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 # Start the long-running BGP lab (lab.sh) in its own container, bgp-lab,
 # here or on another host over SSH:
 #

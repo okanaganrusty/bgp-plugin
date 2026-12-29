@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 Russell McConnachie
 """EVPN dataplane tests: what VPP forwards once BGP has programmed it.
 
 Routes come from the scripted speaker over a TAP; traffic uses VPP
