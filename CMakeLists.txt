@@ -1,0 +1,36 @@
+add_vpp_plugin(bgp_evpn
+  SOURCES
+  bgp.c
+  bgp_bfd.c
+  bgp_gr.c
+  bgp_policy.c
+  bgp_rr.c
+  bgp_rib6.c
+  bgp_gtsm.c
+  bgp_auth.c
+  bgp_agg.c
+  bgp_damp.c
+  bgp_tcpc.c
+  bgp_rpki.c
+  bgp_bmp.c
+  bgp_session.c
+  bgp_packet.c
+  bgp_rib.c
+  bgp_ipv4_table.c
+  bgp_redist.c
+  bgp_peer_group.c
+  bgp_api.c
+  bgp_node.c
+  bgp_l2_mac.c
+  bgp_evpn_rib.c
+  bgp_evpn_route.c
+  bgp_evpn_mpls.c
+  bgp_summary.c
+  bgp_show.c
+  bgp_evpn_es.c
+  bgp_evpn_limits.c
+  bgp_config.c
+
+  API_FILES
+  bgp_evpn.api
+)
