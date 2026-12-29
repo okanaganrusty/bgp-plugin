@@ -533,40 +533,10 @@ bgp_source_check (ip46_address_t *remote, bgp_source_t *src)
   return 0;
 }
 
-clib_error_t *
-bgp_ctl_peer_add (bgp_ctl_peer_t *a)
+/* The peer that these options make */
+void
+bgp_peer_config_from (bgp_peer_config_t *peer, bgp_ctl_peer_t *a)
 {
-  bgp_main_t *bm = bgp_get_main ();
-  bgp_peer_config_t *peer;
-  clib_error_t *err;
-
-  if (bgp_peer_lookup (&a->remote))
-    return clib_error_return (0, "peer %U already exists", format_bgp_addr, &a->remote);
-  if (vec_len (bm->peers) >= BGP_MAX_PEERS)
-    return clib_error_return (0, "at most %u peers", BGP_MAX_PEERS);
-  if (a->hold_time > 65535 || (a->hold_time != 0 && a->hold_time < 3))
-    return clib_error_return (0, "hold-time must be 0 or 3-65535");
-  if (a->connect_retry == 0 || a->connect_retry > 65535)
-    return clib_error_return (0, "connect-retry must be 1-65535");
-  if ((err = bgp_check_sw_if_index (a->sw_if_index)) ||
-      (err = bgp_check_sw_if_index (a->update_source.sw_if_index)))
-    return err;
-  if (a->mode > BGP_CONN_MODE_PASSIVE)
-    return clib_error_return (0, "mode must be active or passive");
-  if (a->allowas_in > BGP_ALLOWAS_IN_MAX)
-    return clib_error_return (0, "allowas-in must be 0-%u", BGP_ALLOWAS_IN_MAX);
-  /* IPv6 unicast is on from the start with an IPv6 peer */
-  if (!a->afi_ipv4_unicast && !a->afi_l2vpn_evpn && ip46_address_is_ip4 (&a->remote))
-    return clib_error_return (0, "at least one address family (ipv4-unicast, "
-				 "l2vpn-evpn) is required");
-  if ((err = bgp_validate_peer_config (&a->remote, a->remote_as,
-				       ip46_address_is_zero (&a->local) ? NULL : &a->local,
-				       a->dynamic)) ||
-      (err = bgp_source_check (&a->remote, &a->update_source)))
-    return err;
-
-  bgp_main_thread_lock ();
-  vec_add2 (bm->peers, peer, 1);
   clib_memset (peer, 0, sizeof (*peer)); /* counters start at zero */
   peer->remote_addr = a->remote;
   peer->local_addr = a->local;
@@ -595,6 +565,43 @@ bgp_ctl_peer_add (bgp_ctl_peer_t *a)
   peer->afi_l2vpn_evpn = a->afi_l2vpn_evpn ? 1 : 0;
   peer->afi_ipv6_unicast = !ip46_address_is_ip4 (&a->remote);
   peer->dynamic = a->dynamic;
+}
+
+clib_error_t *
+bgp_ctl_peer_add (bgp_ctl_peer_t *a)
+{
+  bgp_main_t *bm = bgp_get_main ();
+  bgp_peer_config_t *peer;
+  clib_error_t *err;
+
+  if (bgp_peer_lookup (&a->remote))
+    return clib_error_return (0, "peer %U already exists", format_bgp_addr, &a->remote);
+  if (vec_len (bm->peers) >= BGP_MAX_PEERS && !a->probe)
+    return clib_error_return (0, "at most %u peers", BGP_MAX_PEERS);
+  if (a->hold_time > 65535 || (a->hold_time != 0 && a->hold_time < 3))
+    return clib_error_return (0, "hold-time must be 0 or 3-65535");
+  if (a->connect_retry == 0 || a->connect_retry > 65535)
+    return clib_error_return (0, "connect-retry must be 1-65535");
+  if ((err = bgp_check_sw_if_index (a->sw_if_index)) ||
+      (err = bgp_check_sw_if_index (a->update_source.sw_if_index)))
+    return err;
+  if (a->mode > BGP_CONN_MODE_PASSIVE)
+    return clib_error_return (0, "mode must be active or passive");
+  if (a->allowas_in > BGP_ALLOWAS_IN_MAX)
+    return clib_error_return (0, "allowas-in must be 0-%u", BGP_ALLOWAS_IN_MAX);
+  /* IPv6 unicast is on from the start with an IPv6 peer */
+  if (!a->afi_ipv4_unicast && !a->afi_l2vpn_evpn && ip46_address_is_ip4 (&a->remote))
+    return clib_error_return (0, "at least one address family (ipv4-unicast, "
+				 "l2vpn-evpn) is required");
+  if ((err = bgp_validate_peer_config (&a->remote, a->remote_as,
+				       ip46_address_is_zero (&a->local) ? NULL : &a->local,
+				       a->dynamic)) ||
+      (err = bgp_source_check (&a->remote, &a->update_source)))
+    return err;
+
+  bgp_main_thread_lock ();
+  vec_add2 (bm->peers, peer, 1);
+  bgp_peer_config_from (peer, a);
   /* No longer an address that has the keys of a listen range */
   if (!peer->dynamic && bgp_auth_range_has_keys (&a->remote))
     bgp_listen_refresh ();

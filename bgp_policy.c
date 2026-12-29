@@ -45,13 +45,6 @@
 #include <bgp_evpn/bgp.h>
 #include <regex.h>
 
-static u8 *
-format_bgp_u32_opt (u8 *s, va_list *va)
-{
-  u32 v = va_arg (*va, u32);
-  return v ? format (s, "%u", v) : s;
-}
-
 static bgp_prefix_list_t *
 bgp_plist_find (u8 *name)
 {
@@ -1167,6 +1160,86 @@ bgp_policy_show_missing (vlib_main_t *vm, bgp_peer_config_t *peer)
     }
 }
 
+/* Entries as the commands take them: "seq 10 permit 10.0.0.0/8 le 24" */
+u8 *
+format_bgp_plist_entry (u8 *s, va_list *args)
+{
+  bgp_plist_entry_t *e = va_arg (*args, bgp_plist_entry_t *);
+
+  s = format (s, "seq %u %s %U/%u", e->seq, e->permit ? "permit" : "deny", format_ip46_address,
+	      &e->prefix.addr, e->prefix.is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, e->prefix.len);
+  if (e->ge)
+    s = format (s, " ge %u", e->ge);
+  if (e->le)
+    s = format (s, " le %u", e->le);
+  return s;
+}
+
+u8 *
+format_bgp_clist_entry (u8 *s, va_list *args)
+{
+  bgp_clist_entry_t *e = va_arg (*args, bgp_clist_entry_t *);
+  u32 *c;
+
+  s = format (s, "seq %u %s", e->seq, e->permit ? "permit" : "deny");
+  vec_foreach (c, e->comms)
+    s = format (s, " %u:%u", *c >> 16, *c & 0xFFFF);
+  return vec_len (e->comms) ? s : format (s, " any");
+}
+
+u8 *
+format_bgp_aspath_entry (u8 *s, va_list *args)
+{
+  bgp_aspath_entry_t *e = va_arg (*args, bgp_aspath_entry_t *);
+
+  return format (s, "seq %u %s %v", e->seq, e->permit ? "permit" : "deny", e->src);
+}
+
+u8 *
+format_bgp_rpol_entry (u8 *s, va_list *args)
+{
+  bgp_rpol_entry_t *e = va_arg (*args, bgp_rpol_entry_t *);
+  u32 *c;
+
+  s = format (s, "seq %u %s", e->seq, e->permit ? "permit" : "deny");
+  if (e->m_plist)
+    s = format (s, " match prefix-list %v", e->m_plist);
+  if (e->m_clist)
+    s = format (s, " match community-list %v", e->m_clist);
+  if (e->m_aslist)
+    s = format (s, " match as-path-list %v", e->m_aslist);
+  if (e->m_rpki)
+    s = format (s, " match rpki %U", format_bgp_rpki_state, e->m_rpki - 1);
+  if (e->set_lp)
+    s = format (s, " set local-pref %u", e->lp);
+  if (e->set_med)
+    s = format (s, " set med %u", e->med);
+  if (e->prepend_n)
+    s = format (s, " set as-path prepend %u %u", e->prepend_as, e->prepend_n);
+  if (e->nh_kind == BGP_POLICY_NH_ADDRESS)
+    s = format (s, " set next-hop %U", format_bgp_addr, &e->nh);
+  else if (e->nh_kind)
+    s = format (s, " set next-hop %s",
+		e->nh_kind == BGP_POLICY_NH_SELF ? "self" :
+		e->nh_kind == BGP_POLICY_NH_PEER ? "peer-address" :
+						   "unchanged");
+  if (e->comm_none)
+    s = format (s, " set community none");
+  if (vec_len (e->comm_add))
+    {
+      s = format (s, " set community add");
+      vec_foreach (c, e->comm_add)
+	s = format (s, " %u:%u", *c >> 16, *c & 0xFFFF);
+    }
+  if (vec_len (e->comm_del))
+    {
+      s = format (s, " set community delete");
+      vec_foreach (c, e->comm_del)
+	s = format (s, " %u:%u", *c >> 16, *c & 0xFFFF);
+    }
+  return s;
+}
+
 /* Returns how many there are */
 static u32
 bgp_show_lists (vlib_main_t *vm)
@@ -1176,7 +1249,7 @@ bgp_show_lists (vlib_main_t *vm)
   bgp_plist_entry_t *pe;
   bgp_community_list_t *cl;
   bgp_clist_entry_t *ce;
-  u32 *c, n_shown = 0;
+  u32 n_shown = 0;
 
   vec_foreach (pl, bm->prefix_lists)
     {
@@ -1184,11 +1257,7 @@ bgp_show_lists (vlib_main_t *vm)
 	bgp_show_blank (vm);
       vlib_cli_output (vm, "prefix-list %v", pl->name);
       vec_foreach (pe, pl->entries)
-	vlib_cli_output (vm, "  seq %u %s %U/%u%s%U%s%U", pe->seq, pe->permit ? "permit" : "deny",
-			 format_ip46_address, &pe->prefix.addr,
-			 pe->prefix.is_ip6 ? IP46_TYPE_IP6 : IP46_TYPE_IP4, pe->prefix.len,
-			 pe->ge ? " ge " : "", format_bgp_u32_opt, pe->ge, pe->le ? " le " : "",
-			 format_bgp_u32_opt, pe->le);
+	vlib_cli_output (vm, "  %U", format_bgp_plist_entry, pe);
     }
   vec_foreach (cl, bm->community_lists)
     {
@@ -1196,15 +1265,7 @@ bgp_show_lists (vlib_main_t *vm)
 	bgp_show_blank (vm);
       vlib_cli_output (vm, "community-list %v", cl->name);
       vec_foreach (ce, cl->entries)
-	{
-	  u8 *s = format (0, "  seq %u %s", ce->seq, ce->permit ? "permit" : "deny");
-	  vec_foreach (c, ce->comms)
-	    s = format (s, " %u:%u", *c >> 16, *c & 0xFFFF);
-	  if (!vec_len (ce->comms))
-	    s = format (s, " any");
-	  vlib_cli_output (vm, "%v", s);
-	  vec_free (s);
-	}
+	vlib_cli_output (vm, "  %U", format_bgp_clist_entry, ce);
     }
   return n_shown;
 }
@@ -1509,7 +1570,7 @@ BGP_CLI (bgp_show_policies_command, "show bgp policy",
   bgp_aspath_entry_t *ae;
   bgp_route_policy_t *rp;
   bgp_rpol_entry_t *e;
-  u32 *c, n_shown;
+  u32 n_shown;
 
   n_shown = bgp_show_lists (vm);
   vec_foreach (al, bm->aspath_lists)
@@ -1518,7 +1579,7 @@ BGP_CLI (bgp_show_policies_command, "show bgp policy",
 	bgp_show_blank (vm);
       vlib_cli_output (vm, "as-path-list %v", al->name);
       vec_foreach (ae, al->entries)
-	vlib_cli_output (vm, "  seq %u %s %v", ae->seq, ae->permit ? "permit" : "deny", ae->src);
+	vlib_cli_output (vm, "  %U", format_bgp_aspath_entry, ae);
     }
   vec_foreach (rp, bm->route_policies)
     {
@@ -1526,46 +1587,7 @@ BGP_CLI (bgp_show_policies_command, "show bgp policy",
 	bgp_show_blank (vm);
       vlib_cli_output (vm, "route-policy %v", rp->name);
       vec_foreach (e, rp->entries)
-	{
-	  u8 *s = format (0, "  seq %u %s", e->seq, e->permit ? "permit" : "deny");
-	  if (e->m_plist)
-	    s = format (s, " match prefix-list %v", e->m_plist);
-	  if (e->m_clist)
-	    s = format (s, " match community-list %v", e->m_clist);
-	  if (e->m_aslist)
-	    s = format (s, " match as-path-list %v", e->m_aslist);
-	  if (e->m_rpki)
-	    s = format (s, " match rpki %U", format_bgp_rpki_state, e->m_rpki - 1);
-	  if (e->set_lp)
-	    s = format (s, " set local-pref %u", e->lp);
-	  if (e->set_med)
-	    s = format (s, " set med %u", e->med);
-	  if (e->prepend_n)
-	    s = format (s, " set as-path prepend %u %u", e->prepend_as, e->prepend_n);
-	  if (e->nh_kind == BGP_POLICY_NH_ADDRESS)
-	    s = format (s, " set next-hop %U", format_bgp_addr, &e->nh);
-	  else if (e->nh_kind)
-	    s = format (s, " set next-hop %s",
-			e->nh_kind == BGP_POLICY_NH_SELF ? "self" :
-			e->nh_kind == BGP_POLICY_NH_PEER ? "peer-address" :
-							   "unchanged");
-	  if (e->comm_none)
-	    s = format (s, " set community none");
-	  if (vec_len (e->comm_add))
-	    {
-	      s = format (s, " set community add");
-	      vec_foreach (c, e->comm_add)
-		s = format (s, " %u:%u", *c >> 16, *c & 0xFFFF);
-	    }
-	  if (vec_len (e->comm_del))
-	    {
-	      s = format (s, " set community delete");
-	      vec_foreach (c, e->comm_del)
-		s = format (s, " %u:%u", *c >> 16, *c & 0xFFFF);
-	    }
-	  vlib_cli_output (vm, "%v", s);
-	  vec_free (s);
-	}
+	vlib_cli_output (vm, "  %U", format_bgp_rpol_entry, e);
     }
   if (!n_shown)
     vlib_cli_output (vm, "No lists or route-policies");

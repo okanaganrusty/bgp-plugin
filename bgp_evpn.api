@@ -1,5 +1,4 @@
 /* Hey Emacs use -*- mode: C -*- */
-
 /*
  * BGP plugin binary API.
  *
@@ -876,6 +875,22 @@ define bgp_startup_config_details
   u32 context;
   string command[256];
   string status[256];   /* "applied", "pending: ...", "failed: ..." */
+};
+
+/** \brief The configuration as it is now, whatever it came from (startup
+    configuration, CLI, API): one CLI command each, in an order in which they
+    can be run. Secrets are "<hidden>". A command that starts with "#" is a
+    comment. */
+autoendian define bgp_config_dump
+{
+  u32 client_index;
+  u32 context;
+};
+
+define bgp_config_details
+{
+  u32 context;
+  string command[];
 };
 
 /*

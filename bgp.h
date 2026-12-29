@@ -344,6 +344,10 @@ typedef enum
 #define BGP_EVPN_DF_CAP_AC_DF	 0x4000 /* bit 1 */
 #define BGP_EVPN_DF_DEFAULT_PREF 32767
 
+/* Duplicate MAC detection (RFC 7432 15.1): M moves in N seconds */
+#define BGP_EVPN_DUP_MOVES_DEFAULT 5
+#define BGP_EVPN_DUP_TIME_DEFAULT  180
+
 typedef struct
 {
   u8 alg;
@@ -691,7 +695,7 @@ typedef struct
 #define BGP_SOURCE_DELETED (~0 - 1)
 
 /* BGP Peer Configuration */
-typedef struct
+typedef struct bgp_peer_config_t_
 {
   ip46_address_t remote_addr;
   ip46_address_t local_addr;
@@ -769,6 +773,9 @@ typedef struct
   u8 *name;
   u8 *options;	 /* "remote-as 65010 mode passive ..." */
   u8 **settings; /* "route-reflector-client on", ... */
+  /* What a new member gets, IPv4 and IPv6, for "show bgp config"; 0: not
+   * worked out yet (bgp_peer_group_base) */
+  struct bgp_peer_config_t_ *base[2];
 } bgp_peer_group_t;
 
 /* Dynamic neighbors: connections from this prefix make members of a group */
@@ -1482,8 +1489,8 @@ typedef struct
   mhash_t evpn_local_mac_by_key;
   bgp_evpn_dup_mac_t *evpn_dup_macs; /* pool: duplicate MAC detection */
   mhash_t evpn_dup_mac_by_key;
-  u32 evpn_dup_max_moves; /* 5 */
-  u32 evpn_dup_time;	  /* 180 s */
+  u32 evpn_dup_max_moves; /* BGP_EVPN_DUP_* */
+  u32 evpn_dup_time;	  /* s */
   u8 evpn_dup_off;
   u64 evpn_dup_frozen_total;
   u64 evpn_own_vtep_refused; /* EVPN next hops that were our own VTEP */
@@ -1890,6 +1897,7 @@ typedef struct
   u8 soft_reconfig;
   u8 enable;	  /* start the session now */
   u8 dynamic;	  /* a dynamic neighbor */
+  u8 probe;	  /* gone before anybody sees it (bgp_peer_group.c) */
   u32 local_pref; /* default BGP_DEFAULT_LOCAL_PREF */
   u8 next_hop_self;
   u8 enforce_first_as; /* default 1 */
@@ -2065,6 +2073,17 @@ void bgp_gtsm_show (vlib_main_t *vm, bgp_peer_config_t *peer);
 /* bgp_auth.c */
 int bgp_auth_supported (void);
 int bgp_auth_is_key_setting (u8 *setting);
+void bgp_auth_key_free (bgp_tcp_key_t *k);
+format_function_t format_bgp_auth_key;
+
+/* bgp_running.c */
+u8 **bgp_running_config (void);
+void bgp_peer_config_from (bgp_peer_config_t *peer, bgp_ctl_peer_t *a);
+bgp_peer_config_t *bgp_peer_group_base (bgp_peer_group_t *g, u8 is_ip6);
+format_function_t format_bgp_plist_entry;
+format_function_t format_bgp_clist_entry;
+format_function_t format_bgp_aspath_entry;
+format_function_t format_bgp_rpol_entry;
 int bgp_auth_range_has_keys (ip46_address_t *addr);
 int bgp_auth_endpoint (session_endpoint_cfg_t *sep, bgp_peer_config_t *peer, u32 **indices);
 void bgp_auth_done (session_endpoint_cfg_t *sep, u32 **indices);

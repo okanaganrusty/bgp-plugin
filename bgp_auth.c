@@ -49,11 +49,21 @@ static const char *bgp_tcp_key_alg_names[] = {
   [BGP_TCP_KEY_MD5] = "tcp-md5",
 };
 
-static void
-bgp_tcp_key_free (bgp_tcp_key_t *k)
+void
+bgp_auth_key_free (bgp_tcp_key_t *k)
 {
   vec_zero (k->secret);
   vec_free (k->secret);
+}
+
+/* A TCP-AO key as "bgp peer tcp-ao" takes it, without the secret */
+u8 *
+format_bgp_auth_key (u8 *s, va_list *args)
+{
+  bgp_tcp_key_t *k = va_arg (*args, bgp_tcp_key_t *);
+
+  return format (s, "send-id %u recv-id %u algorithm %s%s", k->send_id, k->recv_id,
+		 bgp_tcp_key_alg_names[k->alg], k->exclude_options ? " exclude-options" : "");
 }
 
 static uword
@@ -77,7 +87,7 @@ bgp_tcp_key_check_secret (bgp_tcp_key_t *key)
 {
   if (vec_len (key->secret) && vec_len (key->secret) <= BGP_TCP_KEY_MAX_LEN)
     return 0;
-  bgp_tcp_key_free (key);
+  bgp_auth_key_free (key);
   return clib_error_return (0, "the secret must have 1 to %u characters", BGP_TCP_KEY_MAX_LEN);
 }
 
@@ -112,7 +122,7 @@ bgp_tcp_key_parse (unformat_input_t *input, bgp_tcp_key_t *key, u8 *is_add)
 	*is_add = 0;
       else
 	{
-	  bgp_tcp_key_free (key);
+	  bgp_auth_key_free (key);
 	  return clib_error_return (0, "unknown input; expected: send-id <n> "
 				       "recv-id <n> [algorithm ...] "
 				       "[exclude-options] secret <text> | del");
@@ -120,7 +130,7 @@ bgp_tcp_key_parse (unformat_input_t *input, bgp_tcp_key_t *key, u8 *is_add)
     }
   if (send_id > 255 || recv_id > 255)
     {
-      bgp_tcp_key_free (key);
+      bgp_auth_key_free (key);
       return clib_error_return (0, "send-id and recv-id: 0 to 255");
     }
   key->send_id = send_id;
@@ -134,7 +144,7 @@ bgp_auth_peer_free (bgp_peer_config_t *peer)
   bgp_tcp_key_t *k;
 
   vec_foreach (k, peer->tcp_keys)
-    bgp_tcp_key_free (k);
+    bgp_auth_key_free (k);
   vec_free (peer->tcp_keys);
 }
 
@@ -207,14 +217,14 @@ bgp_auth_group_keys (bgp_peer_group_t *g)
       vec_foreach (k, keys)
 	if (key.alg == BGP_TCP_KEY_MD5 || (k->send_id == key.send_id && k->recv_id == key.recv_id))
 	  {
-	    bgp_tcp_key_free (k);
+	    bgp_auth_key_free (k);
 	    vec_delete (keys, 1, k - keys);
 	    break;
 	  }
       if (is_add)
 	vec_add1 (keys, key);
       else
-	bgp_tcp_key_free (&key);
+	bgp_auth_key_free (&key);
     }
   return keys;
 }
@@ -225,7 +235,7 @@ bgp_auth_keys_free (bgp_tcp_key_t *keys)
   bgp_tcp_key_t *k;
 
   vec_foreach (k, keys)
-    bgp_tcp_key_free (k);
+    bgp_auth_key_free (k);
   vec_free (keys);
 }
 
@@ -666,10 +676,10 @@ bgp_ctl_peer_tcp_key (ip46_address_t *addr, u8 is_add, bgp_tcp_key_t *key)
 	bgp_session_stop (s, BGP_ERR_CEASE, BGP_ERR_CEASE_CONFIG_CHANGE, BGP_RETRY_CLEAR);
     }
   bgp_main_thread_unlock ();
-  bgp_tcp_key_free (&old);
+  bgp_auth_key_free (&old);
 
 done:
-  bgp_tcp_key_free (key);
+  bgp_auth_key_free (key);
   return err;
 }
 

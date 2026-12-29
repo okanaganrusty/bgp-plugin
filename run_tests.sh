@@ -118,7 +118,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-FAST="test_bgp_api,test_bgp_startup_config,test_bgp_readme,test_bgp_protocol,test_bgp_peer_types,test_bgp_best_path,test_bgp_policy,test_bgp_ipv4_tables,test_bgp_dataplane,test_bgp_mpls,test_bgp_bridge_domain,test_bgp_rfc8212,test_bgp_summary,test_bgp_fsm,test_bgp_rfc,test_bgp_ipv6,test_bgp_auth,test_bgp_state,test_bgp_frr"
+FAST="test_bgp_api,test_bgp_startup_config,test_bgp_config,test_bgp_readme,test_bgp_protocol,test_bgp_peer_types,test_bgp_best_path,test_bgp_policy,test_bgp_ipv4_tables,test_bgp_dataplane,test_bgp_mpls,test_bgp_bridge_domain,test_bgp_rfc8212,test_bgp_summary,test_bgp_fsm,test_bgp_rfc,test_bgp_ipv6,test_bgp_auth,test_bgp_state,test_bgp_frr"
 case "$SUITE" in
   check)   TESTS="" ;;
   fast)    TESTS=$FAST ;;

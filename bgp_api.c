@@ -64,6 +64,7 @@ BGP_ENDIAN_DECL (bgp_ipv4_table_details);
 BGP_ENDIAN_DECL (bgp_peer_state_change_event);
 BGP_ENDIAN_DECL (bgp_peer_details);
 BGP_ENDIAN_DECL (bgp_startup_config_details);
+BGP_ENDIAN_DECL (bgp_config_details);
 BGP_ENDIAN_DECL (bgp_peer_tcp_key_details);
 BGP_ENDIAN_DECL (bgp_route_details);
 BGP_ENDIAN_DECL (bgp_evpn_tunnel_details);
@@ -953,6 +954,23 @@ BGP_API_DUMP (bgp_startup_config_dump)
       BGP_API_STR_OUT (rmp->status, bm->startup_status[i]);
       BGP_SEND_END (reg, rmp, bgp_startup_config_details);
     }
+}
+
+BGP_API_DUMP (bgp_config_dump)
+{
+  u8 **lines = bgp_running_config (), **l;
+
+  vec_foreach (l, lines)
+    {
+      if (vec_len (*l))
+	{
+	  BGP_API_DETAILS (bgp_config_details, BGP_CONFIG_DETAILS, vec_len (*l));
+	  vl_api_vec_to_api_string (*l, &rmp->command);
+	  BGP_SEND_END (reg, rmp, bgp_config_details);
+	}
+      vec_free (*l);
+    }
+  vec_free (lines);
 }
 
 /* ---- Peer, global and policy settings ----------------------------------- */

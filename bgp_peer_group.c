@@ -152,56 +152,123 @@ bgp_peer_group_join (bgp_peer_group_t *g, ip46_address_t *addr, u8 dynamic)
   return 0;
 }
 
-/* Would a member take these options and, after the settings, this new one (0:
- * none)? Tried on a peer that nobody sees: passive, dynamic (the listener does
- * not change for it), and gone before this returns. The group may be for one
- * address family only, so either will do. */
+static void
+bgp_peer_group_base_free (bgp_peer_group_t *g)
+{
+  bgp_tcp_key_t *k;
+
+  for (int i = 0; i < 2; i++)
+    if (g->base[i])
+      {
+	for (int f = 0; f < 2 * 2 * 4; f++)
+	  vec_free (g->base[i]->filters[f / 8][f / 4 % 2][f % 4]);
+	vec_foreach (k, g->base[i]->tcp_keys)
+	  bgp_auth_key_free (k);
+	vec_free (g->base[i]->tcp_keys);
+	clib_mem_free (g->base[i]);
+	g->base[i] = 0;
+      }
+}
+
+/* A copy of a peer's configuration, for bgp_peer_group_base_free */
+static bgp_peer_config_t *
+bgp_peer_group_base_copy (bgp_peer_config_t *peer)
+{
+  bgp_peer_config_t *c = clib_mem_alloc (sizeof (*c));
+  bgp_tcp_key_t *k;
+
+  *c = *peer;
+  c->shutdown_tx = c->shutdown_rx = 0;
+  for (int f = 0; f < 2 * 2 * 4; f++)
+    c->filters[f / 8][f / 4 % 2][f % 4] = vec_dup (peer->filters[f / 8][f / 4 % 2][f % 4]);
+  c->tcp_keys = vec_dup (peer->tcp_keys);
+  vec_foreach (k, c->tcp_keys)
+    k->secret = vec_dup (k->secret);
+  return c;
+}
+
+/* A member with these options, these settings and then this new one (0: none):
+ * a peer that nobody sees, not enabled, dynamic (the listener does not change
+ * for it), and gone before this returns. added: the options were taken. base: a
+ * copy of its configuration. */
 static clib_error_t *
-bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
+bgp_peer_group_probe (u8 *options, u8 **settings, u8 *setting, int is_ip6, u8 *added,
+		      bgp_peer_config_t **base)
 {
   static const ip46_address_t probe[2] = {
     { .pad = { 0, 0, 0 }, .ip4.as_u8 = { 240, 0, 0, 1 } },
     { .ip6.as_u8 = { [0] = 0x01, [15] = 1 } }, /* 100::1, RFC 6666 */
   };
-  bgp_main_t *bm = bgp_get_main ();
-  clib_error_t *err = 0, *first = 0;
-  u8 first_added = 0, ok = 0, **l;
+  ip46_address_t addr = probe[is_ip6];
+  bgp_peer_config_t *peer;
+  clib_error_t *err;
+  unformat_input_t in;
+  bgp_ctl_peer_t a;
+  u8 **l;
 
-  if (vec_len (bm->peers) >= BGP_MAX_PEERS)
-    return 0; /* no room to try it */
+  *added = 0;
+  if (bgp_peer_lookup (&addr))
+    return clib_error_return (0, "%U is a peer", format_bgp_addr, &addr);
+  unformat_init_vector (&in, format (0, "%v remote %U", options, format_bgp_addr, &addr));
+  err = bgp_peer_add_unformat (&in, &a);
+  unformat_free (&in);
+  a.dynamic = a.probe = 1;
+  if (err)
+    return err;
   bgp_main_thread_lock ();
+  if (!(err = bgp_ctl_peer_add (&a)))
+    {
+      *added = 1;
+      vec_foreach (l, settings)
+	{
+	  /* taken before; if not any more, it is not this one's fault */
+	  clib_error_t *e = bgp_peer_group_apply_line (*l, &addr, *l);
+	  clib_error_free (e);
+	}
+      if (setting)
+	err = bgp_peer_group_apply_line (setting, &addr, setting);
+      if ((peer = bgp_peer_lookup (&addr)))
+	{
+	  if (base)
+	    *base = bgp_peer_group_base_copy (peer);
+	  bgp_peer_group_drop (&addr);
+	}
+    }
+  bgp_main_thread_unlock ();
+  return err;
+}
+
+/* What a new member would get now: for "show bgp config", which shows what a
+ * member has of its own. 0: it can't be made. */
+bgp_peer_config_t *
+bgp_peer_group_base (bgp_peer_group_t *g, u8 is_ip6)
+{
+  u32 gi = g - bgp_get_main ()->peer_groups;
+  bgp_peer_config_t *base = 0;
+  clib_error_t *err;
+  u8 added;
+
+  if (g->base[is_ip6])
+    return g->base[is_ip6];
+  err = bgp_peer_group_probe (g->options, g->settings, 0, is_ip6, &added, &base);
+  clib_error_free (err);
+  return bgp_get_main ()->peer_groups[gi].base[is_ip6] = base;
+}
+
+/* Would a member take these options and, after the settings, this new one (0:
+ * none)? The group may be for one address family only, so either will do. */
+static clib_error_t *
+bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
+{
+  clib_error_t *err = 0, *first = 0;
+  u8 first_added = 0, added;
+
   for (int i = 0; i < 2; i++)
     {
-      ip46_address_t addr = probe[i];
-      u8 added = 0;
-      bgp_ctl_peer_t a;
-      unformat_input_t in;
-
-      if (bgp_peer_lookup (&addr))
-	continue;
-      unformat_init_vector (
-	&in, format (0, "%v remote %U mode passive", options, format_bgp_addr, &addr));
-      err = bgp_peer_add_unformat (&in, &a);
-      unformat_free (&in);
-      a.dynamic = 1;
-      if (!err && !(err = bgp_ctl_peer_add (&a)))
+      if (!(err = bgp_peer_group_probe (options, settings, setting, i, &added, 0)))
 	{
-	  added = 1;
-	  vec_foreach (l, settings)
-	    {
-	      /* taken before; if not any more, it is not this one's fault */
-	      clib_error_t *e = bgp_peer_group_apply_line (*l, &addr, *l);
-	      clib_error_free (e);
-	    }
-	  if (setting)
-	    err = bgp_peer_group_apply_line (setting, &addr, setting);
-	  if (bgp_peer_lookup (&addr))
-	    bgp_peer_group_drop (&addr);
-	}
-      if (!err)
-	{
-	  ok = 1;
-	  break;
+	  clib_error_free (first);
+	  return 0;
 	}
       /* The error of the family that got further */
       if (!first || (added && !first_added))
@@ -213,10 +280,7 @@ bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
       else
 	clib_error_free (err);
     }
-  bgp_main_thread_unlock ();
-  if (ok)
-    clib_error_free (first);
-  return first; /* 0 after clib_error_free */
+  return first;
 }
 
 clib_error_t *
@@ -244,6 +308,7 @@ bgp_ctl_peer_group_add_del (u8 *name, u8 *options, u8 is_add)
       vec_foreach (l, g->settings)
 	vec_free (*l);
       vec_free (g->settings);
+      bgp_peer_group_base_free (g);
       /* Members and ranges hold index + 1: renumber the ones after it */
       u32 gi = g - bm->peer_groups + 1;
       bgp_peer_config_t *p;
@@ -271,6 +336,7 @@ bgp_ctl_peer_group_add_del (u8 *name, u8 *options, u8 is_add)
       vec_add2 (bm->peer_groups, g, 1);
       g->name = vec_dup (name);
     }
+  bgp_peer_group_base_free (g);
   vec_free (g->options);
   g->options = vec_dup (options);
   bgp_main_thread_unlock ();
@@ -410,6 +476,7 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
 	{
 	  vec_free (g->settings[i]);
 	  vec_delete (g->settings, 1, i);
+	  bgp_peer_group_base_free (g);
 	  bgp_peer_group_keys_changed (gi, setting);
 	}
       goto done;
@@ -443,6 +510,7 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
 	vec_delete (g->settings, 1, i);
       }
   vec_add1 (g->settings, setting);
+  bgp_peer_group_base_free (g);
   bgp_peer_group_keys_changed (gi, setting);
   setting = 0;
 

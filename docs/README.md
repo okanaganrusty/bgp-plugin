@@ -139,6 +139,7 @@ a base configuration, then examples of route targets and policies.
 - Counters for accepted, filtered and dropped routes, per peer and per VNI,
   in the CLI and the VPP stats segment.
 - Rate-limited drop events in log class `bgp/limits`.
+- `show bgp config`: the whole configuration as commands that can be run again.
 - Show commands for the EVPN RIB, programmed dataplane state, ES / DF state,
   limits and startup configuration.
 - BMP (RFC 7854) to monitoring stations.
@@ -687,7 +688,8 @@ bgp {
 ```
 
 `show bgp startup-config` shows which entries are applied, still waiting, or
-failed. Everything can also be set over the [binary API](#binary-api).
+failed. `show bgp config` shows the [configuration as it is
+now](#show-the-configuration). Everything can also be set over the [binary API](#binary-api).
 
 ## Startup configuration
 
@@ -796,7 +798,8 @@ bgp {
   script) is retried every second until `startup-retry-timeout`, then logged
   as an error.
 - **Status:** `show bgp startup-config` lists each resulting command and
-  whether it was applied, is pending, or failed.
+  whether it was applied, is pending, or failed. It is what startup.conf asked
+  for; [`show bgp config`](#show-the-configuration) is what BGP has now.
 
 ## Routes and paths per address family
 
@@ -965,6 +968,50 @@ Everything can go in the `bgp { … }` stanza (see
 interfaces, and is retried while they are missing.
 
 The commands below are the CLI forms of the same settings.
+
+### Show the configuration
+
+`show bgp config` shows the configuration as CLI commands. It is written from
+what BGP has now, so it doesn't matter where a setting came from:
+startup.conf, the CLI or the binary API.
+
+```
+vpp# show bgp config
+bgp local-as 65000
+bgp router-id 10.0.0.1
+
+bgp prefix-list CUST seq 10 permit 192.0.2.0/24 le 32
+
+bgp peer-group LEAVES remote-as 65010 hold-time 90
+bgp peer-group LEAVES config mrai 5
+
+bgp peer add remote 10.0.0.2 remote-as 65001
+bgp peer filter 10.0.0.2 ipv4-unicast in prefix-list CUST
+
+bgp peer-group LEAVES member 10.0.0.9
+bgp peer mrai 10.0.0.9 0
+
+bgp enable
+bgp peer enable 10.0.0.2
+bgp peer enable 10.0.0.9
+```
+
+- **Only what differs from the defaults** is shown. For a member of a peer
+  group, that is what differs from its group.
+- **Not shown,** as nobody configured it: dynamic neighbors, learned routes, and
+  redistributed routes.
+- **It can be run again,** on a VPP without BGP configuration that has the same
+  interfaces and bridge domains. The commands are in an order that works, and
+  sessions start last. To save it:
+  `vppctl show bgp config > bgp.vpp`, then `vppctl exec /path/bgp.vpp`. In a
+  file, write `\$` for a `$` (an AS-path regex may have one): `exec` takes `$`
+  for a variable.
+- **Secrets are never shown.** A TCP-MD5 password or TCP-AO secret is
+  `<hidden>`, and the first line says so. Put the secret in before you run it,
+  or the peer gets `<hidden>` as its password.
+- **A line that starts with `#`** is a comment: something that can't be written
+  as a command, such as an update-source whose interface was deleted.
+- **In the API:** `bgp_config_dump`, one command in each message.
 
 ### Basic Setup
 
@@ -2212,6 +2259,7 @@ vpp# show bgp l2vpn evpn limits                  # limits, drops, per-VNI counts
 vpp# show bgp l2vpn evpn auto-rt                 # route targets each VNI imports and sends
 vpp# show bgp l2vpn evpn dup-mac                 # duplicate MACs (RFC 7432 15.1)
 vpp# show bgp startup-config                     # bgp { } entries and their status
+vpp# show bgp config                             # the configuration now, as commands
 ```
 
 #### Search EVPN routes
@@ -2445,7 +2493,7 @@ The reason is logged and returned by `bgp_get_last_error`.
 | Routes | `bgp_route_dump`: IPv4 and IPv6 paths with their attributes and state, by prefix, covered address and peer; or what a peer has from us, or sent before the filters |
 | EVPN routes | `bgp_evpn_route_dump`: paths by VNI, bridge domain, type, MAC, IP, prefix, RD, route target, peer; received, ours or both |
 | EVPN state | `bgp_evpn_tunnel_dump`, `bgp_evpn_mac_dump`, `bgp_evpn_fib_prefix_dump` (what is programmed, by VNI or bridge domain), `bgp_evpn_dataplane_summary` (counts) |
-| Diagnostics | `bgp_peer_stats_dump` (IPv6 and advertised counts, drops, BFD, timers, graceful restart, shutdown messages), `bgp_dampening_dump`, `bgp_get_memory`, `bgp_set_memory_trace`, `bgp_startup_config_dump` |
+| Diagnostics | `bgp_peer_stats_dump` (IPv6 and advertised counts, drops, BFD, timers, graceful restart, shutdown messages), `bgp_dampening_dump`, `bgp_get_memory`, `bgp_set_memory_trace`, `bgp_startup_config_dump`, `bgp_config_dump` (the configuration now, as CLI commands) |
 | Events | `want_bgp_peer_state_change_events` → `bgp_peer_state_change_event`; `want_bgp_evpn_drop_events` → `bgp_evpn_drop_event` (first drop of an episode, then summaries at most every 10 s) |
 
 Field naming follows VPP conventions:
@@ -2561,6 +2609,7 @@ through the dumps and the CLI.
 | `show bgp routes [ipv4-unicast] [ipv6-unicast] [l2vpn-evpn] [vni <vni>] [bridge-domain <id>]`, `show bgp routes advertised to\|received from <ip> […]` | Our routes; what a peer has from us, or sent |
 | `show bgp l2vpn evpn paths\|rib [type <1-5>] [mac <mac>] [ip <ip>] [prefix <prefix>/<len>] [multicast [<originator>]] [vni <vni>] [bridge-domain <id>] [rd <rd>] [route-target <rt>] [peer <ip>]` | Search EVPN routes; `rib ... detail` and `paths`: why each path is used or not |
 | `show bgp l2vpn evpn dataplane [summary\|vni <n>\|bridge-domain <id>]\|es\|limits\|auto-rt\|route-map` | EVPN state |
+| `show bgp config` | The configuration now, as commands |
 | `show bgp startup-config`, `show bgp memory` | Startup entries, BGP heap |
 | `bgp memory-trace on\|off`, `show bgp memory trace` | Debug: record the live allocations of the BGP heap by call stack (VPP traces one heap at a time; `memory-trace on main-heap` is the main heap's) |
 | `bgp peer disable <ip> message <text>`, `clear bgp session <ip> message <text>` | Shutdown communication (RFC 9003) |
@@ -2676,7 +2725,8 @@ emulation); a native Linux host is faster.
 |---|---|---|---|---|
 | check | `bgp_evpn_speaker.py --self-test` | codec round trip | python3 | seconds |
 | fast | `test_bgp_api.py` | 15 | nothing | ~10 s |
-| fast | `test_bgp_startup_config.py` | 6 | nothing | ~10 s |
+| fast | `test_bgp_startup_config.py` | 8 | nothing | ~10 s |
+| fast | `test_bgp_config.py` | 5 | nothing | ~10 s |
 | fast | `test_bgp_readme.py` | 2 | nothing | ~10 s |
 | fast | `test_bgp_protocol.py` | 25 | python3 (scripted speaker) | ~1 min |
 | fast | `test_bgp_peer_types.py` | 9 eBGP + 5 iBGP + 4 speaker-only (vxlan disabled) | python3 (scripted speaker) | ~40 s |
@@ -2687,7 +2737,7 @@ emulation); a native Linux host is faster.
 | fast | `test_bgp_summary.py` | 4 | python3 (scripted speakers) | ~30 s |
 | fast | `test_bgp_fsm.py` | 10 × 2 (no workers, 2 workers) | gobgp/gobgpd | ~5 min (real backoff timers) |
 | fast | `test_bgp_policy.py` | 19 | python3 (scripted speakers) | ~2 min |
-| fast | `test_bgp_rfc.py` | 60 | python3 (scripted speakers) | ~3 min |
+| fast | `test_bgp_rfc.py` | 87 | python3 (scripted speakers) | ~3 min |
 | fast | `test_bgp_ipv6.py` | 24 | python3 (scripted speakers) | ~4 min |
 | fast | `test_bgp_auth.py` | 9 (1 without VPP TCP authentication) | a kernel with TCP-MD5 and TCP-AO, or the tests skip | ~1 min |
 | fast | `test_bgp_state.py` | 3 | nothing | ~20 s |
@@ -2704,6 +2754,7 @@ What each file covers:
 |---|---|---|
 | `test_bgp_api.py` | nothing | Binary API: every config message, dumps, events, errors; every CLI command has an API message |
 | `test_bgp_startup_config.py` | nothing | `bgp { }` in the startup configuration: every keyword, order, waiting for lists, mistakes |
+| `test_bgp_config.py` | nothing | `show bgp config`: every configuration command is in it, no secrets; what it says makes the same configuration on a second, fresh VPP |
 | `test_bgp_readme.py` | nothing | Every example of this file's [Configuration guide](#configuration-guide) |
 | `test_bgp_bridge_domain.py` | python3, scapy | Bridge domains deleted and created while BGP runs, with traffic: VXLAN, MPLS, L3VNI, Ethernet Segment; refused deletes, reused indices, tunnels changed by somebody else |
 | `test_bgp_rfc8212.py` | python3 | eBGP without a filter, undefined lists and route-policies |
@@ -2945,6 +2996,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | Per-peer `max-routes` → Cease 6/1 | scale `test_07` |
 | Drop counters (CLI, API, stats segment) and drop events | scale `test_07` |
 | **Configuration surfaces** | |
+| `show bgp config`: all settings, whatever they came from; replayed on a fresh VPP | config; startup_config `test_05` |
 | `bgp { }` startup stanza, pending until interfaces exist | startup_config `test_01`, `test_02` |
 | Startup: policies, RPKI, BMP, prefixes; `bgp enable` waits for them; mistakes | startup_config `test_03`, `test_gate`, `test_errors` |
 | Bridge domains created and deleted while BGP runs | bridge_domain `test_01`–`test_09` |
@@ -3014,6 +3066,7 @@ the protocol and scale suites, are the ones to re-run on every change.
 |---|---|
 | `bgp.c` | Plugin init, enable/disable, most CLI commands |
 | `bgp_config.c` | `bgp { }` startup stanza: parse, apply, retry |
+| `bgp_running.c` | `show bgp config`: the configuration as CLI commands |
 | `bgp_session.c` | Session state machine, timers, transport events from workers |
 | `bgp_node.c` | `bgp-process`: keepalive, hold, connect and retry timers; ES and limits ticks |
 | `bgp_packet.c` | Message encode/decode: OPEN capabilities, UPDATE (IPv4, EVPN types 1-5), ROUTE-REFRESH, NOTIFICATION |
@@ -3027,6 +3080,7 @@ the protocol and scale suites, are the ones to re-run on every change.
 | `bgp_bfd.c` | BFD sessions to peers |
 | `bgp_gtsm.c` | GTSM: `bgp-gtsm` node |
 | `bgp_agg.c` | Aggregation |
+| `bgp_peer_group.c` | Peer groups, dynamic neighbors |
 | `bgp_redist.c` | Our own IPv4 prefixes; redistributed static routes |
 | `bgp_damp.c` | Route flap damping |
 | `bgp_tcpc.c` | TCP clients (`bgp-aux` application) for RPKI caches and BMP stations |

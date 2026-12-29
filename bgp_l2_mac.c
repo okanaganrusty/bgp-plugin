@@ -90,8 +90,8 @@ bgp_evpn_l2_init (bgp_main_t *bm)
     mhash_init (&bm->evpn_local_mac_by_key, sizeof (uword), sizeof (bgp_evpn_l2_key_t));
   if (!bm->evpn_dup_mac_by_key.hash)
     mhash_init (&bm->evpn_dup_mac_by_key, sizeof (uword), sizeof (bgp_evpn_l2_key_t));
-  bm->evpn_dup_max_moves = 5; /* RFC 7432 15.1: M = 5, N = 180 */
-  bm->evpn_dup_time = 180;
+  bm->evpn_dup_max_moves = BGP_EVPN_DUP_MOVES_DEFAULT;
+  bm->evpn_dup_time = BGP_EVPN_DUP_TIME_DEFAULT;
   /* Own FIB source, so Type 5 paths never merge with operator API routes. */
   if (!bm->evpn_fib_source)
     bm->evpn_fib_source =

@@ -530,6 +530,36 @@ class TestBGPStartupConfig(VppTestCase):
             "df-algorithm not applied after the ES",
         )
 
+    def test_05_show_config(self):
+        """show bgp config: what the startup configuration made and what the
+        CLI and the API changed since, in one"""
+        cli = self.vapi.cli
+        out = lambda: cli("show bgp config").replace("\r", "").split("\n")
+        for line in (
+            "bgp limits max-routes-per-bd 500 max-routes 5000 max-tunnels 64 "
+            "min-free-memory 32 max-ipv6-routes 7000",
+            "bgp local-as 65000",
+            "bgp prefix-list CUST seq 10 permit 192.0.2.0/24 le 32",
+            "bgp ipv4-unicast table 0 advertise off",
+            "bgp l2vpn evpn vni 5001 bd 101 encap mpls label 1001",
+            f"bgp l2vpn evpn es {ESI} interface loop0",
+            "bgp peer add remote 10.40.40.2 remote-as 65001 mode passive hold-time 30",
+            "bgp peer mrai 10.40.40.3 5",
+            "bgp enable",
+            "bgp peer enable 10.40.40.2",
+        ):
+            self.assertIn(line, out())
+        cli("bgp peer mrai 10.40.40.3 8")
+        self.vapi.bgp_peer_set_local_as(remote_addr="10.40.40.2", local_as=65501)
+        after = out()
+        self.assertIn("bgp peer mrai 10.40.40.3 8", after)
+        self.assertNotIn("bgp peer mrai 10.40.40.3 5", after)
+        self.assertTrue(
+            any("10.40.40.2 remote-as 65001 local-as 65501" in l for l in after)
+        )
+        cli("bgp peer mrai 10.40.40.3 5")
+        self.vapi.bgp_peer_set_local_as(remote_addr="10.40.40.2", local_as=0)
+
 
 class TestBGPStartupConfigGate(VppTestCase):
     """BGP is not enabled without its lists"""

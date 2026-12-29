@@ -1295,6 +1295,7 @@ class TestBGPApi(VppTestCase):
         "show bgp policy": "bgp_route_policy_entry_dump",
         "show bgp confederation": "bgp_get_config",
         "show bgp startup-config": "bgp_startup_config_dump",
+        "show bgp config": "bgp_config_dump",
     }
 
     def test_13_cli_has_api(self):

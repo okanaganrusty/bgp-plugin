@@ -30,6 +30,7 @@ add_vpp_plugin(bgp_evpn
   bgp_evpn_es.c
   bgp_evpn_limits.c
   bgp_config.c
+  bgp_running.c
 
   API_FILES
   bgp_evpn.api
