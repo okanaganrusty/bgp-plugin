@@ -16,6 +16,8 @@
 # (patches/<release>/, see patches/README.md) is applied to the tree: it
 # changes your VPP tree. Install VPP's dependencies first (make install-dep).
 set -euo pipefail
+usage () { sed -n '4,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
+case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 root=$(cd "$(dirname "$0")/.." && pwd -P)
 vpp=${1:?usage: build-in-vpp.sh <vpp-tree> [--patch-set NAME] [--skip PATCH]... [--release] [--no-build]}
 shift
@@ -26,7 +28,7 @@ while [ $# -gt 0 ]; do
     --skip) skip+=("$2"); shift 2 ;;
     --release) target=build-release; shift ;;
     --no-build) build=0; shift ;;
-    -h|--help) sed -n '4,/^set -e/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
