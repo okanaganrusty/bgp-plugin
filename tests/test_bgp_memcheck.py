@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Memory validation: no feature of the plugin leaks.
 
 Five scripted peers, as in test_bgp_rfc (a 4-octet eBGP, b and c eBGP, d and

@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_agg.c - IPv4 route aggregation (RFC 4271 9.2.2.2)
  *
  * bgp ipv4-unicast aggregate <prefix>/<len> [summary-only]: while at least

@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_tcpc.c - TCP clients next to the BGP sessions: RPKI-RTR caches
  * (bgp_rpki.c) and BMP stations (bgp_bmp.c)
  *

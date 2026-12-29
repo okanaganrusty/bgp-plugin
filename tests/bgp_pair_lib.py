@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Harness for tests with two VPP instances that peer with each other.
 
 VppPair is a mixin for VppTestCase classes. The test case's own VPP is node A.

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """IPv4 unicast routes into chosen routing tables by route target.
 
 Same four peers as test_bgp_best_path.py (b, a, c, d in order of preference

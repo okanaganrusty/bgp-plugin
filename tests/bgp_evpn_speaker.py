@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Scriptable EVPN BGP speaker for protocol, dataplane, scale and churn tests.
 
 Listens on <listen>:<port> for the VPP BGP plugin (VPP connects actively),

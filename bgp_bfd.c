@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * @file
  * @brief BFD for BGP peers (RFC 5882): fast failure detection.

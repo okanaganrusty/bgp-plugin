@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * @file
  * @brief What BGP holds per address family: "show bgp" and bgp_family_dump.

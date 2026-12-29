@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_auth.c - TCP-MD5 (RFC 2385) and TCP-AO (RFC 5925) of the sessions
  *
  * bgp peer password <addr> <secret>|none

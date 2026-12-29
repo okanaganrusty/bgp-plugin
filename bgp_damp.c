@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_damp.c - IPv4 route flap damping (RFC 2439), eBGP paths only
  *
  * Each (peer, prefix) that flaps gets a penalty: +1000 for a withdrawal,

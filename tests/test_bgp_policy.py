@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Which IPv4 unicast routes are used, announced, and with which next hop.
 
 Five scripted peers (bgp_test_lib.MultiSpeakerTopology), VPP in AS 65000:

@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * @file
  * @brief EVPN multihoming: local Ethernet Segments (RFC 7432 section 8,

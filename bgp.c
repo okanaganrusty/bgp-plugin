@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 #include <bgp_evpn/bgp.h>
 #include <vnet/session/application.h>
 #include <vnet/session/session.h>

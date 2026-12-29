@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """FRR in a network namespace, from /opt/frr (container/frr.sh)."""
 
 import json

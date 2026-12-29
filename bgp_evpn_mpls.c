@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /**
  * @file
  * @brief EVPN over MPLS (RFC 7432): labels, pseudowire-like tunnels, decap.

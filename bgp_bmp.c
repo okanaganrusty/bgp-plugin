@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_bmp.c - BGP Monitoring Protocol (RFC 7854), version 3
  *
  *   bgp bmp station <addr> port <n> [retry <s>] | <addr> del

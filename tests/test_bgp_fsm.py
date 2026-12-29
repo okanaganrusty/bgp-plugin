@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """BGP session state machine tests: clear, reset, hold timer, stuck states.
 
 These tests exercise the BGP plugin's session FSM over a real TCP connection,

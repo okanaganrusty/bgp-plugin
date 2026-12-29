@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * BGP plugin binary API handlers (bgp_evpn.api).
  *
  * Configuration handlers translate the message and call the same bgp_ctl_*

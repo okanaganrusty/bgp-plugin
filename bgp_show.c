@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * The main "show bgp" commands, and helpers for the others.
  *
  * Layout of every show command:

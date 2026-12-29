@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """BGP configuration from the VPP startup configuration (bgp { ... }).
 
 VPP is started with a bgp stanza (passed on its command line, exactly as it

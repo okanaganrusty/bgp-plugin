@@ -1,5 +1,9 @@
 /* Hey Emacs use -*- mode: C -*- */
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * BGP plugin binary API.
  *
  * Every configuration message calls the same operation as the matching CLI

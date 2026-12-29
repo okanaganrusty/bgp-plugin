@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_rpki.c - RPKI origin validation of IPv4 and IPv6 routes (RFC 6811) with VRPs
  * from RPKI-RTR caches (RFC 8210, version 1; version 0, RFC 6810, when the
  * cache does not support 1) and static ROAs

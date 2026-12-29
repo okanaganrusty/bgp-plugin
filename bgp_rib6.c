@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_rib6.c - IPv6 unicast (RFC 4760, RFC 2545)
  *
  * The routes of the peers that negotiated IPv6 unicast, and our own

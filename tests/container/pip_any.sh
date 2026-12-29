@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # Sourced by setup.sh and build.sh.
 # pip_any PYTHON SPEC: install SPEC; if the index refuses it (a version a
 # mirror blocks), try the newest versions it serves, newest first.

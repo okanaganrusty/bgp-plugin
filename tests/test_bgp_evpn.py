@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """BGP EVPN (L2VPN) interop tests against an external GoBGP speaker.
 
 These tests exercise the BGP plugin's L2VPN-EVPN data path end to end against a

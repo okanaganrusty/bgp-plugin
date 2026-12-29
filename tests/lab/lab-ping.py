@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """ICMP echo to an address (the lab container has no ping). Exit 0 when at
 least one of the echoes is answered."""
 

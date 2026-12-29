@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /* Our own IPv4 unicast prefixes (bm->prefix_pool), and the connected and
  * static routes redistributed into them ("bgp peer redistribute <addr>
  * connected | static").

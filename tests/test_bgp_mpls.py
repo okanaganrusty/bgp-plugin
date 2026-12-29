@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """EVPN over MPLS (RFC 7432), next to VXLAN on the same session.
 
 Routes come from the scripted speaker over a TAP; traffic uses VPP

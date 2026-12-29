@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """The README's "Configuration guide": every example runs, in order.
 
 In that section a code block is either commands (no language), what "show bgp

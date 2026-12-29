@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """IPv4 unicast best path with several peers announcing the same prefixes.
 
 Four scripted speakers share one namespace and peer with VPP (AS 65000):

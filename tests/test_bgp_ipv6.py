@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """IPv6 peers and IPv6 unicast filters.
 
 Four scripted speakers in a namespace, VPP in AS 65000:

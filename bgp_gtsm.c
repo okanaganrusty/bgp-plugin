@@ -1,4 +1,8 @@
 /*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * bgp_gtsm.c - Generalized TTL Security Mechanism (RFC 5082)
  *
  * bgp peer ttl-security <addr> hops <n>|off: TCP segments from the peer to

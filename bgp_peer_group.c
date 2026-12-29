@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /* Peer groups and dynamic neighbors.
  *
  * A peer group is a named template: the options of "bgp peer add" (without

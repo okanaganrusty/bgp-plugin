@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Nothing crashes VPP while BGP is not enabled: never was, no longer is, or
 failed to start. Every command and API dump runs in each of these states
 (bgp_get_main_if_enabled() and the checks behind it in the plugin).

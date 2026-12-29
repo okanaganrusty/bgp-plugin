@@ -1,3 +1,7 @@
+/*
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
 /* "show bgp config": the configuration as CLI commands.
  *
  * It is written from what the plugin has now, not from what was entered: so it
