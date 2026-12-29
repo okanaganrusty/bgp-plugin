@@ -874,6 +874,43 @@ class PairTests(VppPair):
         for n in self.nodes:
             self.wait_for(lambda: up(n), 40, f"{n}: no session from the new one")
 
+    def test_25_both_connect(self):
+        """Both sides active, and connecting at the same moment, again and
+        again: one connection stays, and the session is up within seconds,
+        not after the idle hold time."""
+        import threading
+
+        for n in self.nodes:
+            self.addCleanup(self.wait_established)
+            self.addCleanup(
+                n.cli, f"bgp peer mode {n.peer.ip} {'active' if n is self.a else 'passive'}"
+            )
+            n.cli(f"bgp peer mode {n.peer.ip} active")
+        for i in range(12):
+            for n in self.nodes:
+                n.cli(f"clear bgp session {n.peer.ip}")
+            self.wait_for(
+                lambda: all(n.session_state() == "Idle" for n in self.nodes),
+                5,
+                "not Idle",
+            )
+            go = threading.Barrier(2)
+
+            def connect(n):
+                go.wait()
+                n.cli(f"bgp peer connect {n.peer.ip}")
+
+            ts = [threading.Thread(target=connect, args=(n,)) for n in self.nodes]
+            for t in ts:
+                t.start()
+            for t in ts:
+                t.join()
+            self.wait_established(12)
+        self.logger.info(
+            "collisions: %d"
+            % sum(n.cli("show logging").count("Connection collision") for n in self.nodes)
+        )
+
 
 class TestBGPVppPairEbgp(PairTests, VppTestCase):
     """Two VPPs peering over eBGP"""

@@ -388,6 +388,7 @@ class Speaker:
             "llgr": None,
             "refuse": False,
             "open_raw": None,
+            "silent": False,  # no OPEN from us
         }
         self.as4 = False  # 4-octet AS negotiated (both offered it)
         self.vpp_caps = {}
@@ -586,7 +587,8 @@ class Speaker:
         """Lock held."""
         if mtype == 1 and not got_open:
             self.parse_vpp_open(body)
-            self.send(bgp_msg(4, b""))
+            if not self.cfg["silent"]:
+                self.send(bgp_msg(4, b""))
         elif mtype == 4 and got_open and not self.established.is_set():
             self.established.set()
             self.replay()
@@ -829,7 +831,8 @@ class Speaker:
         self.rx_routes.clear()  # a new session starts empty
         self.sock = s
         self.sessions += 1
-        self.send(self.open_msg())
+        if not self.cfg["silent"]:
+            self.send(self.open_msg())
         threading.Thread(target=self.reader, args=(s,), daemon=True).start()
 
     def cmd_tcp_key(self, c):
@@ -863,6 +866,34 @@ class Speaker:
         s.settimeout(None)
         self.start_session(s, c["peer"])
         return {"connected": True}
+
+    def cmd_second(self, c):
+        """A second connection, to VPP, with an OPEN whose BGP Identifier is
+        "id": what VPP sends on it within "within" seconds."""
+        s = socket.socket(family(self.args.listen), socket.SOCK_STREAM)
+        s.settimeout(c.get("within", 3))
+        s.bind((self.args.listen, 0))
+        types, buf, closed = [], b"", False
+        try:
+            s.connect((c["peer"], 179))
+            old, self.cfg["open_raw"] = self.cfg["open_raw"], {"id": c["id"]}
+            s.sendall(self.open_msg())
+            self.cfg["open_raw"] = old
+            while True:
+                d = s.recv(65536)
+                if not d:
+                    closed = True
+                    break
+                buf += d
+                while len(buf) >= 19:
+                    types.append(buf[18])
+                    buf = buf[int.from_bytes(buf[16:18], "big") :]
+        except socket.timeout:
+            pass
+        except OSError:
+            closed = True
+        s.close()
+        return {"types": types, "closed": closed}
 
     def keepalive_loop(self):
         while True:
@@ -1539,6 +1570,7 @@ class Speaker:
                                 "llgr",
                                 "refuse",
                                 "open_raw",
+                                "silent",
                             ):
                                 if k in c:
                                     self.cfg[k] = c[k]
@@ -1570,6 +1602,8 @@ class Speaker:
                             r = self.cmd_received(c)
                         elif cmd == "tcp_key":
                             r = self.cmd_tcp_key(c)
+                        elif cmd == "second":
+                            r = self.cmd_second(c)
                         elif cmd == "connect":
                             r = self.cmd_connect(c)
                         elif cmd == "eor":

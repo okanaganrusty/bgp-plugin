@@ -53,6 +53,7 @@ bgp_process_fn (vlib_main_t *vm, vlib_node_runtime_t *rt, vlib_frame_t *f)
       bgp_damp_tick (now);
       bgp_tcpc_tick (now);
       bgp_refused_tick (now);
+      bgp_held_tick (now);
       bgp_source_tick ();
 
       /* Get the worker for main thread */

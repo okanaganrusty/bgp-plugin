@@ -2360,8 +2360,9 @@ so a session cannot stay stuck:
 | OpenConfirm, Established | Negotiated hold time (0 = none) | NOTIFICATION Hold Timer Expired, Idle |
 
 After a fault, an active-mode peer reconnects after an idle-hold delay: 30s,
-doubling on each further fault up to 3600s. The delay resets once the
-session has stayed Established for that long. `clear bgp session` and
+doubling on each further fault up to 3600s. This delay and connect-retry are
+shortened by a random 0 to 25% (RFC 4271 section 10), so that two routers do
+not stay in step. The idle-hold delay resets once the session has stayed Established for that long. `clear bgp session` and
 `bgp peer enable` reset it too. A message that is not valid in the current
 state (for example KEEPALIVE in OpenSent) gets an FSM Error NOTIFICATION
 (RFC 6608 subcodes) and the session goes to Idle.
@@ -2937,7 +2938,7 @@ route-map import and export with every RT format, `any-as`, and wildcards.
 | Routes, paths and programmed state by VNI and bridge domain (CLI, API) | protocol `test_18`, `test_19`; dataplane `test_05`; mpls `test_09`, `test_12` |
 | IPv4 and IPv6 routes by API: RIB, advertised, received | ipv6 `test_22` |
 | **Sessions and messages (RFC 4271 and extensions)** | |
-| Only known peers; one connection per peer | rfc `test_34`, `test_47` |
+| Only known peers; one session per peer, connection collision | rfc `test_34`, `test_47`, `test_82`; vpp_pair `test_25` |
 | Message header errors 1/1, 1/2, 1/3; OPEN errors 2/0, 2/1, 2/2, 2/6 | rfc `test_37`, `test_38` |
 | Hold time negotiation, also 0 | rfc `test_39` |
 | Treat-as-withdraw, repeated attributes, unrecognized well-known (RFC 7606) | rfc `test_08`, `test_09`, `test_40` |
@@ -3038,15 +3039,15 @@ in Active with the TCP connection up. Every state that waits on the peer has
 a timer, so no session can stay stuck. See
 [Session Timers](#session-timers) for the timers and the reconnect backoff.
 
-**One TCP connection per peer.** Instead of RFC 4271 collision detection
-(comparing BGP identifiers), the plugin keeps at most one connection per
-peer:
+**One session per peer.** When both sides connect at the same time, the
+connection made by the side with the higher BGP identifier stays (RFC 4271
+section 6.8):
 
 | Our session when the peer connects | What happens |
 |---|---|
 | Idle, or Active without a transport | The connection is accepted. |
-| Connect (our outbound connect pending) | Our attempt is dropped and the peer's connection accepted. If our connect completes later, it is closed. |
-| Active with a transport, OpenSent, OpenConfirm, Established | The new connection is rejected. Each of these states has a hold timer, so a stuck attempt is torn down and the peer's next connection is accepted. |
+| Connect or OpenSent (our outbound connection) | The peer's connection is held until its OPEN is there. The peer's identifier is higher: ours is closed (Cease, subcode 7) and the peer's accepted. Ours is higher: the peer's is closed. In Connect, the peer's is accepted if ours is not up after 3 s. Without an OPEN it is closed after 10 s. |
+| Active with a transport, OpenConfirm, Established | The new connection is rejected. Each of these states has a hold timer, so a stuck attempt is torn down and the peer's next connection is accepted. |
 
 ### Message types
 

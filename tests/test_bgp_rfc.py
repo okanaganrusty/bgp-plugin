@@ -3890,6 +3890,31 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.assertIn("Established", self.peer_row(b.ip))
 
 
+    def test_82_connection_collision(self):
+        """RFC 4271 6.8: the peer connects while our connection is in
+        OpenSent. The connection of the side with the higher BGP Identifier
+        stays; the other one is closed, ours with Cease/7."""
+        cli, b = self.vapi.cli, self.s["b"]
+        self.addCleanup(self.reset_peer, "b", True, silent=False)
+        for bgp_id, peers in (("250.0.0.1", True), ("0.0.0.1", False)):
+            cli(f"bgp peer disable {b.ip}")
+            b.cmd("config", silent=True)
+            b.cmd("received", clear=True)
+            cli(f"bgp peer enable {b.ip}")
+            self.wait_for(lambda: "OpenSent" in self.peer_row(b.ip), 20, "not OpenSent")
+            r = b.cmd("second", peer=self.VPP_IP, id=bgp_id)
+            # the speaker's lock was held: its first connection is read now
+            time.sleep(0.5)
+            nots = b.cmd("received")["notifications"]
+            if peers:
+                self.assertEqual(r["types"][:1], [1], f"no OPEN from VPP: {r}")
+                self.assertIn([6, 7], nots, "our connection was kept")
+            else:
+                self.assertEqual((r["types"], r["closed"]), ([], True))
+                self.assertNotIn([6, 7], nots, "our connection was closed")
+                self.assertIn("OpenSent", self.peer_row(b.ip))
+
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

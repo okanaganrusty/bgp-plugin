@@ -406,6 +406,7 @@ bgp_disable (vlib_main_t *vm)
 
   bgp_main_thread_lock ();
   bgp_peer_pending_flush ();
+  bgp_held_flush ();
   bm->app_index = ~0; /* queued transport events check this and drop out */
   hash_free (bm->session_by_handle);
   vec_free (bm->wrk);

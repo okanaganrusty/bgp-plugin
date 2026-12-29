@@ -171,6 +171,7 @@ typedef enum
 #define BGP_ERR_CEASE_PEER_DECONFIGURED 3
 #define BGP_ERR_CEASE_ADMIN_RESET	4
 #define BGP_ERR_CEASE_CONFIG_CHANGE	6
+#define BGP_ERR_CEASE_COLLISION		7
 #define BGP_ERR_CEASE_BFD_DOWN		10 /* RFC 9384 */
 
 /* Why a received route was not stored (bgp_evpn_limits.c). */
@@ -1946,6 +1947,8 @@ int bgp_peer_is_pending (ip46_address_t *addr);
 void bgp_peer_pending_closed (session_handle_t handle);
 void bgp_peer_pending_flush (void);
 void bgp_accept_evt (void *arg);
+void bgp_held_tick (f64 now);
+void bgp_held_flush (void);
 void bgp_accept_drop (void *arg);
 void bgp_peer_group_tick (void);
 void bgp_peer_group_pending (void);

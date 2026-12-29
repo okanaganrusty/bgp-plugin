@@ -1,4 +1,5 @@
 #include <bgp_evpn/bgp.h>
+#include <vppinfra/random.h>
 #include <vnet/session/application.h>
 #include <vnet/session/session.h>
 #include <vlib/threads.h>
@@ -727,6 +728,18 @@ bgp_peer_idle_hold_next (bgp_peer_config_t *peer)
   return t;
 }
 
+/* RFC 4271 10: 0.75 to 1 times the time, so that two routers that lost their
+ * session together do not go on connecting at the same moment */
+static f64
+bgp_jitter (f64 t)
+{
+  static u32 seed;
+
+  if (!seed)
+    seed = (u32) clib_cpu_time_now () ^ bgp_get_main ()->router_id;
+  return t * (0.75 + 0.25 * random_f64 (&seed));
+}
+
 /* Stop a session: optionally send a NOTIFICATION, close the transport, go to
  * Idle (which cleans up the peer's routes), then arm the reconnect according
  * to retry. This is the single exit path out of every non-Idle state, so
@@ -772,14 +785,14 @@ bgp_session_stop (bgp_session_t *session, u8 error_code, u8 error_subcode, bgp_r
   switch (retry)
     {
     case BGP_RETRY_IDLE_HOLD:
-      delay = bgp_peer_idle_hold_next (peer);
+      delay = bgp_jitter (bgp_peer_idle_hold_next (peer));
       break;
     case BGP_RETRY_CLEAR:
       peer->idle_hold_time = 0;
       delay = BGP_SESSION_CLEAR_DELAY;
       break;
     case BGP_RETRY_CONNECT:
-      delay = session->connect_retry_time;
+      delay = bgp_jitter (session->connect_retry_time);
       break;
     case BGP_RETRY_NOW:
       delay = 0;
@@ -804,7 +817,7 @@ bgp_session_connect (vlib_main_t *vm, bgp_peer_config_t *peer)
   /* Main thread, like every BGP state change: the CLI, the API, the timers
    * and the transport event handlers (bgp_accept_evt for an inbound
    * connection) all run there one at a time. bgp_accept_evt keeps at most
-   * one connection per peer (not RFC 4271 collision detection). See docs/README.md, "Threading and
+   * one session per peer (and see bgp_held_t for collisions). See docs/README.md, "Threading and
    * synchronization" and "Session state machine". */
 
   /* For passive mode, don't allocate session - it will be allocated in accept callback */
@@ -1025,6 +1038,7 @@ typedef struct
   ip46_address_t rmt_ip;
   u32 api_context; /* connected: BGP_REF of the connecting bgp_session */
   session_error_t err;
+  u8 won; /* accepted: it won the collision with our own connection */
 } bgp_xport_evt_t;
 
 static inline void
@@ -1126,6 +1140,113 @@ bgp_accept_drop (void *arg)
   clib_mem_free (e);
 }
 
+/* Connection collision (RFC 4271 6.8): the peer connected while our own
+ * connection to it is in Connect or OpenSent. If each side simply kept its own,
+ * or the other's, both would be closed. So the peer's connection is held until
+ * its OPEN is there, with the peer's BGP Identifier: the connection made by the
+ * side with the higher one stays, and both sides choose the same. The peer sends
+ * its OPEN without waiting for ours. */
+typedef struct
+{
+  bgp_xport_evt_t *e;
+  f64 since;
+} bgp_held_t;
+
+static bgp_held_t *bgp_held; /* BGP thread only */
+
+/* Our own TCP connect may never complete: after this the peer's is taken */
+#define BGP_HELD_CONNECT_TIME 3
+/* No OPEN on the peer's connection, and ours is up: it is closed */
+#define BGP_HELD_OPEN_TIME 10
+
+/* The BGP Identifier in the OPEN that waits in the fifo. 1: there, 0: not yet,
+ * -1: something else */
+static int
+bgp_held_peer_id (bgp_xport_evt_t *e, u32 *id)
+{
+  u8 b[BGP_HEADER_LEN + 9];
+
+  if (!e->rx_fifo || svm_fifo_max_dequeue_cons (e->rx_fifo) < sizeof (b))
+    return 0;
+  svm_fifo_peek (e->rx_fifo, 0, sizeof (b), b);
+  *id = clib_net_to_host_u32 (*(u32 *) (b + BGP_HEADER_LEN + 5));
+  return b[18] == BGP_MSG_OPEN ? 1 : -1;
+}
+
+static void
+bgp_held_check (u32 i, f64 now)
+{
+  bgp_held_t h = bgp_held[i];
+  ip46_address_t *addr = &h.e->rmt_ip;
+  bgp_session_t *s = bgp_find_session_by_peer (addr);
+  bgp_peer_config_t *peer = bgp_peer_config_find (addr);
+  u32 id = 0, ours = clib_net_to_host_u32 (bgp_get_main ()->router_id);
+  int have, win = 0; /* the peer's connection */
+
+  if (peer && peer->enabled && s &&
+      (s->state == BGP_STATE_CONNECT || s->state == BGP_STATE_OPEN_SENT))
+    {
+      have = bgp_held_peer_id (h.e, &id);
+      win = have > 0 && (id > ours || (id == ours && s->remote_as > s->local_as));
+      if (have >= 0 && !win)
+	{
+	  if (s->state == BGP_STATE_CONNECT)
+	    {
+	      if (now - h.since < BGP_HELD_CONNECT_TIME)
+		return;
+	      win = 1;
+	    }
+	  else if (!have && now - h.since < BGP_HELD_OPEN_TIME)
+	    return;
+	}
+      vlib_log_info (bgp_get_main ()->log_class, "Connection collision with %U: %s is kept",
+		     format_bgp_addr, addr, win ? "the peer's connection" : "ours");
+      if (!win)
+	{
+	  vec_delete (bgp_held, 1, i);
+	  bgp_accept_drop (h.e);
+	  return;
+	}
+      if (s->state == BGP_STATE_OPEN_SENT)
+	bgp_send_notification (s, BGP_ERR_CEASE, BGP_ERR_CEASE_COLLISION);
+      h.e->won = 1;
+    }
+  /* Else ours is gone, or another is up: decided as for a new connection */
+  vec_delete (bgp_held, 1, i);
+  bgp_accept_evt (h.e);
+}
+
+/* Also once a second */
+void
+bgp_held_tick (f64 now)
+{
+  for (int i = vec_len (bgp_held) - 1; i >= 0; i--)
+    if (i < vec_len (bgp_held))
+      bgp_held_check (i, now);
+}
+
+/* bgp disable: the connections went with the application */
+void
+bgp_held_flush (void)
+{
+  bgp_held_t *h;
+
+  vec_foreach (h, bgp_held)
+    clib_mem_free (h->e);
+  vec_free (bgp_held);
+}
+
+static bgp_held_t *
+bgp_held_find (session_handle_t handle, ip46_address_t *addr)
+{
+  bgp_held_t *h;
+
+  vec_foreach (h, bgp_held)
+    if (addr ? bgp_addr_eq (&h->e->rmt_ip, addr) : h->e->handle == handle)
+      return h;
+  return 0;
+}
+
 void
 bgp_accept_evt (void *arg)
 {
@@ -1155,13 +1276,12 @@ bgp_accept_evt (void *arg)
 	   !bgp_addr_eq (&peer->local_addr, &e->lcl_ip))
     reject = "not to the peer's local address";
 
-  /* Keep at most one TCP connection per peer, instead of RFC 4271
-   * collision detection:
+  /* One session per peer:
    *   - Idle, or Active without a transport: nothing in progress, accept.
-   *   - Connect (our outbound TCP connect is still pending): drop our attempt
-   *     and accept the peer's connection. If our connect completes later,
-   *     bgp_connected_evt rejects it.
-   *   - Active with a transport, OpenSent, OpenConfirm, Established: a
+   *   - Connect, OpenSent: our own connection. The two collide: the new one is
+   *     held until one is chosen (bgp_held_check). If ours loses in Connect and
+   *     completes later, bgp_connected_evt rejects it.
+   *   - Active with a transport, OpenConfirm, Established: a
    *     connection is already in progress, reject the new one. Every one of
    *     these states has a hold timer, so a stuck attempt is torn down within
    *     BGP_HOLD_TIME_INITIAL (or the negotiated hold time) and the peer's
@@ -1173,8 +1293,22 @@ bgp_accept_evt (void *arg)
       switch (existing->state)
 	{
 	case BGP_STATE_IDLE:
-	case BGP_STATE_CONNECT:
 	  break;
+	case BGP_STATE_CONNECT:
+	case BGP_STATE_OPEN_SENT:
+	  if (e->won)
+	    break;
+	  if (bgp_held_find (0, &remote_addr))
+	    {
+	      reject = "session already in progress";
+	      break;
+	    }
+	  {
+	    bgp_held_t h = { .e = e, .since = vlib_time_now (vlib_get_main ()) };
+	    vec_add1 (bgp_held, h);
+	    bgp_held_check (vec_len (bgp_held) - 1, h.since);
+	  }
+	  return;
 	case BGP_STATE_ACTIVE:
 	  if (existing->vpp_session_handle != SESSION_INVALID_HANDLE)
 	    reject = "session already Active";
@@ -1286,14 +1420,21 @@ bgp_connected_evt (void *arg)
 
 done:
   clib_mem_free (e);
+  /* Our own connection is up or failed: one that waits for that */
+  if (bgp_is_enabled ())
+    bgp_held_tick (vlib_time_now (vlib_get_main ()));
 }
 
 static void
 bgp_rx_evt (void *arg)
 {
   bgp_session_t *session = bgp_session_by_handle ((session_handle_t) pointer_to_uword (arg));
+  bgp_held_t *h;
+
   if (session)
     bgp_session_rx (session);
+  else if ((h = bgp_held_find ((session_handle_t) pointer_to_uword (arg), 0)))
+    bgp_held_check (h - bgp_held, vlib_time_now (vlib_get_main ()));
 }
 
 /* Peer closed or reset the transport (or it closed after our own close, in
@@ -1306,7 +1447,14 @@ bgp_closed_evt (void *arg)
 
   if (!session)
     {
-      if (bgp_is_enabled ())
+      bgp_held_t *h = bgp_held_find (handle, 0);
+      if (h)
+	{
+	  bgp_xport_evt_t *e = h->e;
+	  vec_delete (bgp_held, 1, h - bgp_held);
+	  bgp_accept_drop (e);
+	}
+      else if (bgp_is_enabled ())
 	bgp_peer_pending_closed (handle);
       return;
     }
