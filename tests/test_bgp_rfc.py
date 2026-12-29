@@ -3946,7 +3946,9 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli = self.vapi.cli
         peers = lambda: [str(p.remote_addr) for p in self.vapi.bgp_peer_dump()]
         before = peers()
-        self.assertIn("bogus", self._cli_err("bgp peer-group CHK remote-as 65020 bogus"))
+        self.assertIn(
+            "bogus", self._cli_err("bgp peer-group CHK remote-as 65020 bogus")
+        )
         self.assertNotIn("CHK", cli("show bgp peer-groups"))
         cli("bgp peer-group CHK remote-as 65020")
         self.addCleanup(cli, "bgp peer-group CHK del")
@@ -3998,7 +4000,9 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.assertEqual(b.cmd("received")["notifications"], [])
         b.cmd("raw", hex=update(good + "c0080800010002", ""))
         self.wait_for(
-            lambda: [3, 1] in b.cmd("received")["notifications"], 10, "no routes: no 3/1"
+            lambda: [3, 1] in b.cmd("received")["notifications"],
+            10,
+            "no routes: no 3/1",
         )
 
     def _cli_quiet(self, c):
@@ -4032,9 +4036,7 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
 
         def value(field):
             (d,) = [
-                p
-                for p in self.vapi.bgp_peer_config_dump()
-                if str(p.remote_addr) == ip
+                p for p in self.vapi.bgp_peer_config_dump() if str(p.remote_addr) == ip
             ]
             return getattr(d, field)
 

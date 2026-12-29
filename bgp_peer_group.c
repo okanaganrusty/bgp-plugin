@@ -64,8 +64,7 @@ bgp_peer_group_run (u8 *line, u8 *shown)
   if (rv)
     {
       vec_dec_len (line, 1);
-      err = clib_error_return (0, "'%U': %v", format_bgp_cfg_line,
-			       shown ? shown : line, out);
+      err = clib_error_return (0, "'%U': %v", format_bgp_cfg_line, shown ? shown : line, out);
     }
   vec_free (out);
   vec_free (line);
@@ -178,8 +177,8 @@ bgp_peer_group_try (u8 *options, u8 **settings, u8 *setting)
 
       if (bgp_peer_lookup (&addr))
 	continue;
-      unformat_init_vector (&in, format (0, "%v remote %U mode passive", options, format_bgp_addr,
-					 &addr));
+      unformat_init_vector (
+	&in, format (0, "%v remote %U mode passive", options, format_bgp_addr, &addr));
       err = bgp_peer_add_unformat (&in, &a);
       unformat_free (&in);
       a.dynamic = 1;

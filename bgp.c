@@ -889,8 +889,7 @@ bgp_peer_opt_command_fn (vlib_main_t *vm, unformat_input_t *input, vlib_cli_comm
     return clib_error_return (0, "remote address required");
   if (!unformat (input, "%U", unformat_line, &value))
     value = 0;
-  unformat_init_vector (&in,
-			format (0, "%s %v", cmd->path + sizeof ("bgp peer ") - 1, value));
+  unformat_init_vector (&in, format (0, "%s %v", cmd->path + sizeof ("bgp peer ") - 1, value));
   if (!bgp_unformat_peer_opt (&in, &o) || unformat_check_input (&in) != UNFORMAT_END_OF_INPUT)
     err = bgp_cli_unknown (&in);
   unformat_free (&in);
@@ -909,8 +908,7 @@ BGP_PEER_OPT_CLI (bgp_peer_local_pref_command, "local-pref", "<n>");
 BGP_PEER_OPT_CLI (bgp_peer_next_hop_self_command, "next-hop-self", "[on|off]");
 BGP_PEER_OPT_CLI (bgp_peer_first_as_command, "enforce-first-as", "on|off");
 BGP_PEER_OPT_CLI (bgp_peer_allowas_in_command, "allowas-in", "<0-10>");
-BGP_PEER_OPT_CLI (bgp_peer_update_source_command, "update-source",
-		  "<address>|<interface>|none");
+BGP_PEER_OPT_CLI (bgp_peer_update_source_command, "update-source", "<address>|<interface>|none");
 BGP_PEER_OPT_CLI (bgp_peer_ipv4_unicast_command, "ipv4-unicast", "on|off");
 BGP_PEER_OPT_CLI (bgp_peer_l2vpn_evpn_command, "l2vpn-evpn", "on|off");
 

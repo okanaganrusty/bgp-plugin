@@ -883,7 +883,8 @@ class PairTests(VppPair):
         for n in self.nodes:
             self.addCleanup(self.wait_established)
             self.addCleanup(
-                n.cli, f"bgp peer mode {n.peer.ip} {'active' if n is self.a else 'passive'}"
+                n.cli,
+                f"bgp peer mode {n.peer.ip} {'active' if n is self.a else 'passive'}",
             )
             n.cli(f"bgp peer mode {n.peer.ip} active")
         for i in range(12):
@@ -908,7 +909,9 @@ class PairTests(VppPair):
             self.wait_established(12)
         self.logger.info(
             "collisions: %d"
-            % sum(n.cli("show logging").count("Connection collision") for n in self.nodes)
+            % sum(
+                n.cli("show logging").count("Connection collision") for n in self.nodes
+            )
         )
 
 
