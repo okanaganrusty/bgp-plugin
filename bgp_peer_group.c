@@ -12,8 +12,9 @@
  *
  * A member is an ordinary peer: "bgp peer add remote <addr> <options>", then
  * "bgp peer <verb> <addr> <rest>" for each setting. A setting added to the
- * group goes to every member at once. A member can still have settings of its
- * own; a later group setting of the same kind replaces them.
+ * group goes to every member at once, and replaces an earlier one of the same
+ * kind. A member can still have settings of its own; a later group setting of
+ * the same kind replaces them.
  *
  * Dynamic neighbors: a connection from an address that is not a peer, in a
  * listen range, makes a passive member of the range's group (bgp_accept_evt).
@@ -78,9 +79,10 @@ bgp_peer_group_apply_line (u8 *setting, ip46_address_t *addr, u8 *shown)
   u8 *sp = memchr (setting, ' ', vec_len (setting));
   u32 n = sp ? sp - setting : vec_len (setting);
 
-  return bgp_peer_group_run (format (0, "bgp peer %.*s %U%.*s", n, setting, format_bgp_addr, addr,
-				     vec_len (setting) - n, setting + n),
-			     shown);
+  u8 *line = format (0, "bgp peer %.*s %U", n, setting, format_bgp_addr, addr);
+
+  vec_add (line, setting + n, vec_len (setting) - n);
+  return bgp_peer_group_run (line, shown);
 }
 
 u32
@@ -291,16 +293,94 @@ bgp_peer_group_keys_changed (u32 gi, u8 *setting)
       }
 }
 
-/* The same setting? "set next-hop-self on" is "next-hop-self on" */
-static int
-bgp_peer_group_setting_eq (u8 *a, u8 *b)
+/* A setting as it is kept: one space between words, and no "set " before a
+ * single option ("set next-hop-self on" is "next-hop-self on"). */
+static u8 *
+bgp_peer_group_setting_canon (u8 *in)
 {
-  static const char set[] = "set ";
-  u32 n = sizeof (set) - 1, na = vec_len (a), nb = vec_len (b);
-  u32 i = na > n && !memcmp (a, set, n) ? n : 0;
-  u32 j = nb > n && !memcmp (b, set, n) ? n : 0;
+  u8 *s = 0, *c;
+  u32 words = 0;
 
-  return na - i == nb - j && !memcmp (a + i, b + j, na - i);
+  vec_foreach (c, in)
+    {
+      if (*c <= ' ')
+	continue;
+      words += c == in || c[-1] <= ' ';
+      if (vec_len (s) && c[-1] <= ' ')
+	vec_add1 (s, ' ');
+      vec_add1 (s, *c);
+    }
+  if ((words == 2 || words == 3) && vec_len (s) > 4 && !memcmp (s, "set ", 4))
+    vec_delete (s, 4, 0);
+  return s;
+}
+
+static int
+bgp_peer_group_same_verb (u8 *a, u8 *b)
+{
+  u32 na = vec_search (a, ' '), nb = vec_search (b, ' ');
+
+  na = na == ~0 ? vec_len (a) : na;
+  nb = nb == ~0 ? vec_len (b) : nb;
+  return na == nb && !memcmp (a, b, na);
+}
+
+/* A setting that is one value: a new one replaces it. Others ("filter",
+ * "tcp-ao", "max-routes") have one for each list, key or address family. */
+static int
+bgp_peer_group_one_value (u8 *setting)
+{
+  static const char *const verbs[] = {
+    "allowas-in",
+    "enforce-first-as",
+    "extended-nexthop",
+    "ipv4-unicast",
+    "ipv6-unicast",
+    "l2vpn-evpn",
+    "local-as",
+    "local-pref",
+    "mode",
+    "mrai",
+    "next-hop-self",
+    "password",
+    "remove-private-as",
+    "route-reflector-client",
+    "soft-reconfiguration",
+    "ttl-security",
+    "update-source",
+  };
+  u32 n = vec_search (setting, ' ');
+
+  n = n == ~0 ? vec_len (setting) : n;
+  for (int i = 0; i < ARRAY_LEN (verbs); i++)
+    if (n == strlen (verbs[i]) && !memcmp (setting, verbs[i], n))
+      return 1;
+  return 0;
+}
+
+/* Has the "set" line ("set local-pref 5 next-hop-self on") the option that the
+ * setting is ("next-hop-self off")? */
+static int
+bgp_peer_group_set_has (u8 *line, u8 *setting)
+{
+  u32 n = vec_search (setting, ' ');
+
+  n = n == ~0 ? vec_len (setting) : n;
+  if (vec_len (line) < 4 || memcmp (line, "set ", 4))
+    return 0;
+  for (u32 i = 4; i + n <= vec_len (line); i++)
+    if (line[i - 1] == ' ' && !memcmp (line + i, setting, n) &&
+	(i + n == vec_len (line) || line[i + n] == ' '))
+      return 1;
+  return 0;
+}
+
+/* Can the setting later change what the setting s does? */
+static int
+bgp_peer_group_overrides (u8 *later, u8 *s)
+{
+  return bgp_peer_group_same_verb (later, s) || bgp_peer_group_set_has (later, s) ||
+	 bgp_peer_group_set_has (s, later);
 }
 
 /* A setting for the group and all its members ("route-reflector-client on");
@@ -310,45 +390,66 @@ bgp_ctl_peer_group_setting (u8 *name, u8 *setting, u8 is_add)
 {
   bgp_main_t *bm = bgp_get_main ();
   BGP_GET_GROUP (g, name);
-  u32 gi = g - bm->peer_groups + 1, i;
+  u32 gi = g - bm->peer_groups + 1, i, j;
   clib_error_t *err = 0;
   bgp_peer_config_t *p;
   ip46_address_t *addrs = 0, *a;
 
+  setting = bgp_peer_group_setting_canon (setting);
   if (!vec_len (setting))
     return clib_error_return (0, "setting required");
   vec_foreach_index (i, g->settings)
-    if (bgp_peer_group_setting_eq (g->settings[i], setting))
+    if (vec_is_equal (g->settings[i], setting))
       break;
   if (!is_add)
     {
       if (i == vec_len (g->settings))
-	return clib_error_return (0, "peer group %v has no setting '%U'", name, format_bgp_cfg_line,
-				  setting);
-      vec_free (g->settings[i]);
-      vec_delete (g->settings, 1, i);
-      bgp_peer_group_keys_changed (gi, setting);
-      return 0;
+	err = clib_error_return (0, "peer group %v has no setting '%U'", name, format_bgp_cfg_line,
+				 setting);
+      else
+	{
+	  vec_free (g->settings[i]);
+	  vec_delete (g->settings, 1, i);
+	  bgp_peer_group_keys_changed (gi, setting);
+	}
+      goto done;
     }
   if (i < vec_len (g->settings))
-    return 0;
+    {
+      /* Nothing to do, unless another one came after it */
+      for (j = i + 1; j < vec_len (g->settings); j++)
+	if (bgp_peer_group_overrides (g->settings[j], setting))
+	  break;
+      if (j == vec_len (g->settings))
+	goto done;
+    }
   /* There may be no member to refuse it */
   if ((err = bgp_peer_group_try (g->options, g->settings, setting)))
-    return err;
+    goto done;
   /* Members first: a setting that a member refuses is not kept */
   vec_foreach (p, bm->peers)
     if (p->group == gi)
       vec_add1 (addrs, p->remote_addr);
   vec_foreach (a, addrs)
     if ((err = bgp_peer_group_apply_line (setting, a, 0)))
-      break;
-  vec_free (addrs);
-  if (err)
-    return err;
+      goto done;
   g = vec_elt_at_index (bm->peer_groups, gi - 1);
-  vec_add1 (g->settings, vec_dup (setting));
+  /* It goes last, and what it replaces goes */
+  for (i = vec_len (g->settings); i-- > 0;)
+    if (vec_is_equal (g->settings[i], setting) ||
+	(bgp_peer_group_one_value (setting) && bgp_peer_group_same_verb (g->settings[i], setting)))
+      {
+	vec_free (g->settings[i]);
+	vec_delete (g->settings, 1, i);
+      }
+  vec_add1 (g->settings, setting);
   bgp_peer_group_keys_changed (gi, setting);
-  return 0;
+  setting = 0;
+
+done:
+  vec_free (addrs);
+  vec_free (setting);
+  return err;
 }
 
 clib_error_t *

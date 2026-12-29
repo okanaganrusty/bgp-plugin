@@ -1126,11 +1126,15 @@ vpp# show bgp peer-groups
   <options>` and then each setting. If one fails, the member is not made. A
   static member starts at once while BGP is enabled.
 - **A setting added to the group goes to every member at once.** If a member
-  refuses it, the group does not keep it. `config` again with the same text
-  does nothing (`set update-source loop0` is the same as `update-source
-  loop0`). `unconfig <setting>` takes it out of the group; the members
-  keep it. A member can have its own settings; a later group setting of the
-  same kind replaces them.
+  refuses it, the group does not keep it. A new value replaces the old one:
+  after `mrai 5`, `mrai 10` leaves only `mrai 10`. Settings with several parts
+  (`filter`, `tcp-ao`, `max-routes`, `add-path` and so on) are all kept, and the
+  last one that applies wins. `config` again with the same text does nothing,
+  unless another setting has changed it since: then it applies again. `set
+  update-source loop0` is the same as `update-source loop0`.
+- **`unconfig <setting>`** takes it out of the group; the members keep it. A
+  member can have its own settings; a later group setting of the same kind
+  replaces them.
 - **Checked at once:** options and settings that a peer would refuse are
   refused for the group, also while it has no members. What they name (an
   interface, for example) must exist by then.

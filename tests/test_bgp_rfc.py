@@ -3963,7 +3963,7 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
             "graceful-restart on restart-time 5000",
         ):
             out = self._cli_err(f"bgp peer-group CHK config {bad}")
-            self.assertIn(bad, out)
+            self.assertIn(bad.replace("set ", ""), out)
         for good in ("mrai 5", "ipv6-unicast on", "ttl-security hops 1"):
             cli(f"bgp peer-group CHK config {good}")
         out = cli("show bgp peer-groups")
@@ -4068,6 +4068,64 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         ):
             self._cli_err(f"bgp peer {bad}")
         self.assertEqual((value("local_pref"), value("allowas_in")), (100, 0))
+
+    def test_87_group_setting_replaced(self):
+        """A new value of a group setting replaces the old one, and the old
+        one entered again takes effect; new members get the last one."""
+        cli = self.vapi.cli
+        ips = ["10.39.39.87", "10.39.39.88"]
+        cli("bgp peer-group REP remote-as 65020 mode passive")
+        self.addCleanup(cli, "bgp peer-group REP del")
+
+        def member(ip):
+            cli(f"bgp peer-group REP member {ip}")
+            self.addCleanup(cli, f"bgp peer delete {ip}")
+
+        def value(ip, field):
+            (d,) = [
+                p for p in self.vapi.bgp_peer_config_dump() if str(p.remote_addr) == ip
+            ]
+            return getattr(d, field)
+
+        def settings():
+            (g,) = [g for g in self.vapi.bgp_peer_group_dump() if g.name == "REP"]
+            return [s for s in g.settings.split("\n") if s]
+
+        member(ips[0])
+        for line, field, want in (
+            ("mrai 5", "mrai", 5),
+            ("mrai 7", "mrai", 7),
+            ("mrai 5", "mrai", 5),
+            ("  mrai   7 ", "mrai", 7),
+            ("next-hop-self on", "next_hop_self", True),
+            ("next-hop-self off", "next_hop_self", False),
+            ("set next-hop-self on", "next_hop_self", True),
+        ):
+            cli(f"bgp peer-group REP config {line}")
+            self.assertEqual(value(ips[0], field), want, line)
+        self.assertEqual(settings(), ["mrai 7", "next-hop-self on"])
+        # Several options in one line, and each of them alone
+        both = "set local-pref 300 next-hop-self off"
+        cli(f"bgp peer-group REP config {both}")
+        self.assertEqual(value(ips[0], "next_hop_self"), False)
+        cli("bgp peer-group REP config next-hop-self on")
+        self.assertEqual(value(ips[0], "next_hop_self"), True)
+        self.assertEqual(settings(), ["mrai 7", both, "next-hop-self on"])
+        cli(f"bgp peer-group REP config {both}")
+        self.assertEqual(value(ips[0], "next_hop_self"), False)
+        self.assertEqual(settings(), ["mrai 7", "next-hop-self on", both])
+        # Families are settings of their own: neither replaces the other
+        cli("bgp peer-group REP config max-routes 10 ipv4-unicast")
+        cli("bgp peer-group REP config max-routes 20 ipv6-unicast")
+        self.assertEqual(len(settings()), 5)
+        # The same again leaves a member's own value alone
+        cli(f"bgp peer mrai {ips[0]} 9")
+        cli("bgp peer-group REP config mrai 7")
+        self.assertEqual(value(ips[0], "mrai"), 9)
+        member(ips[1])
+        self.assertEqual(value(ips[1], "mrai"), 7)
+        self.assertEqual(value(ips[1], "next_hop_self"), False)
+        self.assertEqual(value(ips[1], "local_pref"), 300)
 
     def _cli_err(self, c):
         try:
