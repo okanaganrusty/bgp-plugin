@@ -47,7 +47,8 @@ a base configuration, then examples of route targets and policies.
     Established);
   - idle-hold reconnect backoff (30 s, doubling to 3600 s);
   - FSM errors (RFC 6608);
-  - one TCP connection per peer.
+  - one session per peer; of two connections that open at once, one is kept
+    (connection collision, RFC 4271 6.8).
 - Active and passive peers, over IPv4 or IPv6.
 - `clear bgp session` (Cease/Admin-Reset, reconnect after 5 s), enable,
   disable and delete.
@@ -75,8 +76,8 @@ a base configuration, then examples of route targets and policies.
 - Soft reconfiguration inbound (stored Adj-RIB-In) or route refresh.
 - Best path per RFC 4271, with fallback; ECMP (`maximum-paths`).
 - Next-hop tracking: a path whose next hop has no route is not used.
-- COMMUNITIES, LARGE_COMMUNITY, AGGREGATOR and unknown optional transitive
-  attributes passed on; NO_EXPORT and NO_ADVERTISE honoured.
+- COMMUNITIES, EXTENDED_COMMUNITIES, LARGE_COMMUNITY, AGGREGATOR and unknown
+  optional transitive attributes passed on; NO_EXPORT and NO_ADVERTISE honoured.
 - Inbound and outbound filters per peer: prefix-lists, community-lists, and
   route-policies (match prefix-list, community-list, AS-path regex, RPKI
   state; set LOCAL_PREF, MED, AS-path prepend, communities, next hop).
