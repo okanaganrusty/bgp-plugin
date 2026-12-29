@@ -376,6 +376,31 @@ class TestBGPAuth(MultiSpeakerTopology, VppTestCase):
             "tcp-ao send-id 5 recv-id 7 secret 0123456789abcdef",
         )
 
+    def test_08_group_secret_length(self):
+        """A peer group's secret that is too long, or missing, is never given
+        to the listener: without it no peer could connect."""
+        self.need(md5=True)
+        listeners = lambda: self.cli("show session verbose").count("LISTEN")
+        want = listeners()
+        self.assertGreater(want, 0)
+        for setting in (
+            "password " + "x" * 81,
+            "password " + "x" * 250,
+            "tcp-ao send-id 1 recv-id 1 secret " + "x" * 81,
+            "tcp-ao send-id 1 recv-id 1",
+        ):
+            self.cli("bgp peer-group LONG remote-as 65020")
+            try:
+                try:
+                    self.cli(f"bgp peer-group LONG config {setting}")
+                except CliFailedCommandError as e:
+                    self.assertIn("1 to 80 characters", str(e))
+                self.cli("bgp listen range 10.39.40.0/24 peer-group LONG")
+                self.assertEqual(listeners(), want, setting[:40])
+            finally:
+                self.cli("bgp listen range 10.39.40.0/24 del")
+                self.cli("bgp peer-group LONG del")
+
 
 class AuthPairTests(VppPair):
 

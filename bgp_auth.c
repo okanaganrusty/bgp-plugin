@@ -70,6 +70,17 @@ unformat_bgp_tcp_key_alg (unformat_input_t *input, va_list *args)
   return 0;
 }
 
+/* VPP's key has room for BGP_TCP_KEY_MAX_LEN bytes. Frees the key if it does
+ * not fit. */
+static clib_error_t *
+bgp_tcp_key_check_secret (bgp_tcp_key_t *key)
+{
+  if (vec_len (key->secret) && vec_len (key->secret) <= BGP_TCP_KEY_MAX_LEN)
+    return 0;
+  bgp_tcp_key_free (key);
+  return clib_error_return (0, "the secret must have 1 to %u characters", BGP_TCP_KEY_MAX_LEN);
+}
+
 /* What follows "password" (key->alg is MD5) or "tcp-ao", without the address */
 static clib_error_t *
 bgp_tcp_key_parse (unformat_input_t *input, bgp_tcp_key_t *key, u8 *is_add)
@@ -83,7 +94,7 @@ bgp_tcp_key_parse (unformat_input_t *input, bgp_tcp_key_t *key, u8 *is_add)
 	*is_add = 0;
       else if (!unformat (input, "%v", &key->secret))
 	return clib_error_return (0, "<secret> | none");
-      return 0;
+      return *is_add ? bgp_tcp_key_check_secret (key) : 0;
     }
   while (unformat_check_input (input) != UNFORMAT_END_OF_INPUT)
     {
@@ -114,7 +125,7 @@ bgp_tcp_key_parse (unformat_input_t *input, bgp_tcp_key_t *key, u8 *is_add)
     }
   key->send_id = send_id;
   key->recv_id = recv_id;
-  return 0;
+  return *is_add ? bgp_tcp_key_check_secret (key) : 0;
 }
 
 void
@@ -144,6 +155,7 @@ bgp_auth_prefix_to_vpp (ip46_address_t *prefix, u8 len, u8 is_ip4, bgp_tcp_key_t
 						 TRANSPORT_AO_ALG_AES_128_CMAC_96;
   if (k->exclude_options)
     v->flags |= TRANSPORT_AO_KEY_F_EXCLUDE_OPTIONS;
+  ASSERT (vec_len (k->secret) <= sizeof (v->key)); /* bgp_tcp_key_check_secret */
   v->key_len = vec_len (k->secret);
   clib_memcpy (v->key, k->secret, vec_len (k->secret));
 }
