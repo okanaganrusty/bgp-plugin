@@ -84,7 +84,7 @@
 #define BGP_COMM_LLGR_STALE	     0xFFFF0006
 #define BGP_COMM_NO_LLGR	     0xFFFF0007
 /* Attributes passed on with a route, at most this many bytes of them */
-#define BGP_PASS_ATTRS_MAX 2048
+#define BGP_PASS_ATTRS_MAX 4096
 
 /* BGP Message Types */
 typedef enum
@@ -408,7 +408,7 @@ typedef struct
   u8 origin;		    /* Origin: IGP, EGP, or Incomplete */
   u32 *as_path;		    /* AS path (vector of AS numbers) */
   bgp_ext_community_t *rts; /* route targets */
-  u8 *pass_attrs;	    /* passed on as received: COMMUNITIES, LARGE_COMMUNITY,
+  u8 *pass_attrs;	    /* passed on as received: (extended) COMMUNITIES, LARGE_COMMUNITY,
 			     * ATOMIC_AGGREGATE, AGGREGATOR (stored 4-octet) and
 			     * unknown optional transitive ones (Partial set) */
   u8 wk;		    /* BGP_WK_*: from well-known communities */

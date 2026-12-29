@@ -3853,6 +3853,43 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         self.assertEqual(n(), 1, "still there without the cache")
 
 
+    def test_81_extended_communities(self):
+        """All extended communities of an IPv4 or IPv6 route are passed on,
+        not only route targets; the non-transitive ones only to iBGP. An
+        empty attribute is malformed (RFC 7606 7.14)."""
+        cli = self.vapi.cli
+        self.v6_setup()
+        for n in "bcd":
+            self.addCleanup(self.reset_peer, n, True, mp=["evpn", "ipv4"])
+            self.addCleanup(cli, f"bgp peer ipv6-unicast {self.s[n].ip} off")
+            cli(f"bgp peer ipv6-unicast {self.s[n].ip} on")
+            self.reset_peer(n, True, mp=["evpn", "ipv4", "ipv6"])
+        rt, soo, color = "0002fdea00000064", "0003fdea00000007", "030b000000000005"
+        bandwidth = "4004fdea4b000000"  # non-transitive
+        ecs = [rt, bandwidth, soo, color]
+        raw = "c010%02x" % (8 * len(ecs)) + "".join(ecs)
+        p, p6, b = "100.181.0.0/16", "2001:db8:81::/48", self.s["b"]
+        self.announce(p, names="b", raw=raw)
+        self.addCleanup(b.cmd, "ipv6", op="del", prefix=p6)
+        b.cmd("ipv6", op="add", prefix=p6, nexthop=self.V6["b"], raw=raw)
+        for n, want in (("c", rt + soo + color), ("d", "".join(ecs))):
+            for what, get in (
+                ("IPv4", lambda: self.s[n].route(p)),
+                ("IPv6", lambda: self.route6(n, p6)),
+            ):
+                self.wait_for(get, 20, f"{n}: no {what} route")
+                self.assertEqual(get().get("ec_raw"), want, f"{n}: {what}")
+        # Only non-transitive ones: no attribute to eBGP
+        self.announce(p, names="b", raw="c01008" + bandwidth)
+        self.wait_for(
+            lambda: self.s["d"].route(p).get("ec_raw") == bandwidth, 20, "d: changed"
+        )
+        self.wait_for(lambda: self.s["c"].route(p)["ec_raw"] == "", 20, "c: changed")
+        self.announce(p, names="b", raw="c01000")
+        self.wait_for(lambda: "b" not in self.paths(p), 20, "empty: not withdrawn")
+        self.assertIn("Established", self.peer_row(b.ip))
+
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

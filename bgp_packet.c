@@ -439,6 +439,18 @@ bgp_pass_attr_add (u8 **v, u8 flags, u8 type, u8 *val, u16 len)
     vec_add (*v, val, len);
 }
 
+static int
+bgp_pass_has (u8 *pass, u8 type)
+{
+  u32 o = 0, h, len;
+  u8 *val;
+
+  for (; (h = bgp_pass_next (pass, o, &val, &len)); o += h + len)
+    if (pass[o + 1] == type)
+      return 1;
+  return 0;
+}
+
 /* Write a pass-on list into an UPDATE. AGGREGATOR is stored with a 4-octet
  * AS: to a 2-octet speaker it goes as AS_TRANS plus AS4_AGGREGATOR. */
 static u32
@@ -451,6 +463,26 @@ bgp_put_pass_attrs (bgp_session_t *session, u8 *buffer, u32 offset, u8 *pass)
     {
       u8 flags = pass[o], type = pass[o + 1];
 
+      if (type == BGP_ATTR_EXTENDED_COMMUNITIES && !bgp_session_is_ibgp (session))
+	{
+	  /* Non-transitive ones (type bit 0x40) stay within the AS (RFC 4360) */
+	  u32 start = offset, n = 0;
+	  buffer[offset++] = flags | BGP_ATTR_FLAG_EXTENDED;
+	  buffer[offset++] = type;
+	  offset += 2;
+	  for (u32 i = 0; i + 8 <= len; i += 8)
+	    if (!(val[i] & 0x40))
+	      {
+		clib_memcpy (buffer + offset, val + i, 8);
+		offset += 8;
+		n++;
+	      }
+	  if (n)
+	    *(u16 *) (buffer + start + 2) = clib_host_to_net_u16 (n * 8);
+	  else
+	    offset = start;
+	  continue;
+	}
       /* Route reflection attributes: written by bgp_rr_put_attrs */
       if (type == BGP_ATTR_ORIGINATOR_ID || type == BGP_ATTR_CLUSTER_LIST)
 	;
@@ -2588,11 +2620,13 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 	case BGP_ATTR_EXTENDED_COMMUNITIES:
 	  {
 	    u32 ec_off = 0;
-	    if (attr_value_len % 8)
+	    if (!attr_value_len || attr_value_len % 8)
 	      {
 		taw = "malformed EXTENDED_COMMUNITIES";
 		break;
 	      }
+	    /* Unicast routes: passed on, all of them (bgp_put_pass_attrs) */
+	    bgp_pass_attr_add (&pass_attrs, attr_flags, attr_type, v, attr_value_len);
 	    while (ec_off + 8 <= attr_value_len)
 	      {
 		u8 *ec_p = v + ec_off;
@@ -3601,8 +3635,9 @@ bgp_send_rib_update_announce (bgp_session_t *session, bgp_rib_entry_t *entry)
     }
   offset = bgp_put_next_hop (buffer, offset, nh);
 
-  /* The route targets it came with */
-  offset = bgp_put_rt_attribute (session, buffer, offset, entry->rts);
+  /* The route targets, unless all its extended communities are passed on */
+  if (!bgp_pass_has (pr.pass_attrs, BGP_ATTR_EXTENDED_COMMUNITIES))
+    offset = bgp_put_rt_attribute (session, buffer, offset, entry->rts);
 
   /* MED: kept within the AS (RFC 4271 5.1.4), unless the route-policy
    * sets it */

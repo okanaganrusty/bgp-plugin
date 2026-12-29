@@ -1553,9 +1553,10 @@ next hop does not resolve (VPP's built-in default, a drop, does not count; a
 configured default route does), or resolves only through the route itself. When the next hop comes back, the path is
 used again.
 
-**Attributes.** COMMUNITIES, LARGE_COMMUNITY, ATOMIC_AGGREGATE, AGGREGATOR
-and unknown optional transitive attributes are passed on (the latter with
-the Partial bit); unknown optional non-transitive attributes are dropped.
+**Attributes.** COMMUNITIES, EXTENDED_COMMUNITIES (non-transitive ones only
+to iBGP), LARGE_COMMUNITY, ATOMIC_AGGREGATE, AGGREGATOR and unknown optional
+transitive attributes are passed on (the latter with the Partial bit); unknown
+optional non-transitive attributes are dropped.
 NO_ADVERTISE keeps a route here; NO_EXPORT keeps it inside the AS or
 confederation, NO_EXPORT_SUBCONFED inside the member AS. Errors are
 handled per RFC 7606: a malformed attribute withdraws the UPDATE's routes and

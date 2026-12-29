@@ -692,6 +692,7 @@ class Speaker:
                 a["nexthop"] = ip4s(v)
             elif ty == 16:
                 a["ec"] = decode_ext_communities(v)
+                a["ec_raw"] = v.hex()
             elif ty == 22:
                 a["pmsi"] = {
                     "tunnel_type": v[1],
@@ -748,6 +749,7 @@ class Speaker:
                     "aggregator": a.get("aggregator"),
                     "other": a.get("other", {}),
                     "rts": a["ec"]["rts"],
+                    "ec_raw": a.get("ec_raw", ""),
                 }
         for pid, rt, body in unreach:
             self.rx_routes.pop(("evpn", pid, rt, nlri_key(rt, body)), None)
@@ -793,6 +795,7 @@ class Speaker:
                         "atomic": a.get("atomic", False),
                         "other": a.get("other", {}),
                         "rts": a["ec"]["rts"],
+                        "ec_raw": a.get("ec_raw", ""),
                     }
                 else:
                     self.rx_routes.pop(key, None)
