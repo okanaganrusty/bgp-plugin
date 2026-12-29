@@ -2006,8 +2006,8 @@ vpp# bgp peer set 10.0.0.2 enforce-first-as off allowas-in 1       # both
 
 A route that fails the AS loop or leftmost-AS check is **treated as
 withdrawn** (RFC 7606), not a session reset: the routes in that UPDATE are
-removed if they were accepted before, logged, and counted in "AS_PATH
-rejected" (`show bgp peer`) and `as_path_rejected` (`bgp_peer_dump`).
+removed if they were accepted before, logged, and counted, of every address
+family, in "AS_PATH rejected" (`show bgp peer`) and `as_path_rejected` (`bgp_peer_dump`).
 
 **Path loops.** A received path is a loop, and is not used, when:
 

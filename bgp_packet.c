@@ -2168,6 +2168,17 @@ bgp_update_nlri_error (bgp_session_t *session, const char *what)
   return -1;
 }
 
+/* Prefixes in IPv4 or IPv6 unicast NLRI, with path IDs or not */
+static u32
+bgp_nlri_count (u8 *nb, u32 nend, u8 addpath)
+{
+  u32 n = 0, ap = addpath ? 4 : 0;
+
+  for (u32 q = 0; q + ap < nend; n++)
+    q += ap + 1 + (nb[q + ap] + 7) / 8;
+  return n;
+}
+
 /* IPv6 unicast NLRI: add with the template's attributes, or (tmpl null)
  * withdraw. -1: the NLRI is invalid or the peer is over its limit; a
  * NOTIFICATION is sent and the caller closes the session. */
@@ -2961,24 +2972,24 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
     vec_insert_elts (as_path, &session->local_as, 1, confed_len);
   if (as_path_bad)
     {
-      u32 n_ipv4 = 0;
-      u8 ap = session->addpath_rx_ipv4 ? 4 : 0;
-      for (u32 q = offset; q + ap < len;)
-	{
-	  q += ap + 1 + (data[q + ap] + 7) / 8;
-	  n_ipv4++;
-	}
+      u32 n_ipv4 = 0, n_ipv6 = 0;
+      if (offset < len)
+	n_ipv4 = bgp_nlri_count (data + offset, len - offset, session->addpath_rx_ipv4);
+      if (mp_afi == BGP_AFI_IPV4)
+	n_ipv4 += bgp_nlri_count (mp_nlri, mp_nlri_len, session->addpath_rx_ipv4);
+      else if (mp_afi == BGP_AFI_IPV6)
+	n_ipv6 = bgp_nlri_count (mp_nlri, mp_nlri_len, session->addpath_rx_ipv6);
       vlib_log_warn (bm->log_class,
 		     "UPDATE from %U: %s (AS_PATH first AS %u, ours %u times):"
-		     " %u EVPN and %u IPv4 route(s) treated as withdrawn",
+		     " %u EVPN, %u IPv4 and %u IPv6 route(s) treated as withdrawn",
 		     format_bgp_addr, &session->remote_addr,
 		     as_path_bad == 1 ? "AS loop" :
 		     as_path_bad == 2 ? "leftmost AS is not the peer's" :
 		     as_path_bad == 3 ? "malformed AS_PATH" :
 					taw,
-		     as_path_first, as_path_own, vec_len (evpn_reach), n_ipv4);
+		     as_path_first, as_path_own, vec_len (evpn_reach), n_ipv4, n_ipv6);
       if (peer)
-	peer->counters.as_path_rejected += vec_len (evpn_reach) + n_ipv4;
+	peer->counters.as_path_rejected += vec_len (evpn_reach) + n_ipv4 + n_ipv6;
       bgp_evpn_parsed_t *r;
       vec_foreach (r, evpn_reach)
 	bgp_evpn_rib_withdraw (&r->e.key);
