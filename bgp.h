@@ -554,7 +554,10 @@ typedef struct
   f64 rtr_next_query, rtr_query_at, rtr_eod_at;
   u32 rtr_reset_queries, rtr_serial_queries, rtr_notifies, rtr_eods;
   u32 rtr_v6_seen;
-  mhash_t rtr_vrps; /* bgp_vrp_key_t -> 1 */
+  mhash_t rtr_vrps; /* bgp_vrp_key_t -> 1: in use while rtr_have_data */
+  u8 rtr_need_full; /* the cache cannot continue from our serial */
+  u8 rtr_full;	    /* a full set is coming in, into rtr_new */
+  mhash_t rtr_new;
 
   /* BMP station (bgp_bmp.c) */
   u32 bmp_msgs[8]; /* sent, by message type */
@@ -2016,6 +2019,7 @@ void bgp_refused_tick (f64 now);
 format_function_t format_bgp_tcpc;
 void bgp_rpki_up (bgp_tcpc_t *c);
 void bgp_rpki_down (bgp_tcpc_t *c);
+void bgp_rpki_free (bgp_tcpc_t *c);
 void bgp_rpki_rx (bgp_tcpc_t *c);
 void bgp_rpki_tick (bgp_tcpc_t *c, f64 now);
 u8 bgp_rpki_validate (ip4_address_t *p, u8 len, u32 origin);

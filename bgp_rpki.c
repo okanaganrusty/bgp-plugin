@@ -223,12 +223,14 @@ format_bgp_rpki_state (u8 *s, va_list *args)
 
 /* --- RTR client ---------------------------------------------------------- */
 
+static void rtr_full_abort (bgp_tcpc_t *c);
+
 static void
 rtr_send_query (bgp_tcpc_t *c)
 {
   u8 m[12];
   m[0] = c->rtr_version;
-  if (c->rtr_have_data)
+  if (c->rtr_have_data && !c->rtr_need_full)
     {
       m[1] = RTR_SERIAL_QUERY;
       *(u16 *) (m + 2) = clib_host_to_net_u16 (c->rtr_session_id);
@@ -270,6 +272,7 @@ bgp_rpki_up (bgp_tcpc_t *c)
 {
   vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U:%u up (RTR v%u)", format_ip4_address,
 		   &c->addr, c->port, c->rtr_version);
+  rtr_full_abort (c);
   c->rtr_in_response = 0;
   c->rtr_waiting = 0;
   rtr_send_query (c);
@@ -280,7 +283,31 @@ bgp_rpki_down (bgp_tcpc_t *c)
 {
   vlib_log_notice (bgp_get_main ()->log_class, "RPKI cache %U:%u down", format_ip4_address,
 		   &c->addr, c->port);
+  rtr_full_abort (c);
   /* Its VRPs stay until expire */
+}
+
+/* What a prefix PDU changes */
+static mhash_t *
+rtr_set (bgp_tcpc_t *c)
+{
+  return c->rtr_full ? &c->rtr_new : &c->rtr_vrps;
+}
+
+/* A full set that is not complete: the one before it stays */
+static void
+rtr_full_abort (bgp_tcpc_t *c)
+{
+  if (c->rtr_full)
+    bgp_mhash_free (&c->rtr_new);
+  c->rtr_full = 0;
+}
+
+void
+bgp_rpki_free (bgp_tcpc_t *c)
+{
+  rtr_full_abort (c);
+  bgp_mhash_free (&c->rtr_vrps);
 }
 
 static void
@@ -298,9 +325,9 @@ rtr_vrp (bgp_tcpc_t *c, u8 *pdu)
     return;
   ip4_address_normalize (&k.prefix, k.len);
   if (flags & 1)
-    mhash_set (&c->rtr_vrps, &k, 1, 0);
+    mhash_set (rtr_set (c), &k, 1, 0);
   else
-    mhash_unset (&c->rtr_vrps, &k, 0);
+    mhash_unset (rtr_set (c), &k, 0);
 }
 
 /* IPv6 Prefix PDU (RFC 8210 5.7): flags, length, max length, zero, prefix
@@ -323,9 +350,9 @@ rtr_vrp6 (bgp_tcpc_t *c, u8 *pdu)
   ip6_address_mask_from_width (&m, k.len);
   ip6_address_mask (&k.prefix6, &m);
   if (flags & 1)
-    mhash_set (&c->rtr_vrps, &k, 1, 0);
+    mhash_set (rtr_set (c), &k, 1, 0);
   else
-    mhash_unset (&c->rtr_vrps, &k, 0);
+    mhash_unset (rtr_set (c), &k, 0);
 }
 
 /* One PDU. 0: go on, -1: the connection was dropped */
@@ -391,11 +418,14 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
     case RTR_CACHE_RESP:
       c->rtr_in_response = 1;
       c->rtr_waiting = 0;
-      if (!c->rtr_have_data || sid != c->rtr_session_id)
+      rtr_full_abort (c);
+      if (!c->rtr_have_data || c->rtr_need_full || sid != c->rtr_session_id)
 	{
-	  /* A full set follows (answer to a Reset Query) */
-	  bgp_mhash_free (&c->rtr_vrps);
-	  mhash_init (&c->rtr_vrps, sizeof (uword), sizeof (bgp_vrp_key_t));
+	  /* A full set follows (answer to a Reset Query). What we have is
+	   * used until it is complete. */
+	  mhash_init (&c->rtr_new, sizeof (uword), sizeof (bgp_vrp_key_t));
+	  c->rtr_full = 1;
+	  c->rtr_need_full = 1; /* also if it is cut off */
 	  c->rtr_session_id = sid;
 	}
       break;
@@ -424,6 +454,13 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
 	  c->rtr_retry_int = clib_max (1, clib_min (c->rtr_retry_int, 7200));
 	  c->rtr_expire = clib_max (600, clib_min (c->rtr_expire, 172800));
 	}
+      if (c->rtr_full)
+	{
+	  bgp_mhash_free (&c->rtr_vrps);
+	  c->rtr_vrps = c->rtr_new;
+	  clib_memset (&c->rtr_new, 0, sizeof (c->rtr_new));
+	  c->rtr_full = c->rtr_need_full = 0;
+	}
       c->rtr_in_response = 0;
       c->rtr_have_data = 1;
       c->rtr_eods++;
@@ -438,7 +475,9 @@ rtr_pdu (bgp_tcpc_t *c, u8 *pdu, u32 len)
 		     bm->n_vrps);
       break;
     case RTR_CACHE_RESET:
-      c->rtr_have_data = 0;
+      /* Our data stays, and ages, until the full set is here: the cache may
+       * have none yet, just started */
+      c->rtr_need_full = 1;
       rtr_send_query (c);
       break;
     default: /* Router Key, ASPA, ...: ignored */
@@ -526,7 +565,7 @@ bgp_ctl_rpki_cache (u8 is_add, ip4_address_t *addr, u16 port, u32 refresh, u32 r
       if (c)
 	{
 	  u8 had = c->rtr_have_data;
-	  bgp_mhash_free (&c->rtr_vrps);
+	  bgp_rpki_free (c);
 	  bgp_tcpc_del (c);
 	  if (had)
 	    bgp_rpki_rebuild ();

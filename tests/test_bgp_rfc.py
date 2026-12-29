@@ -3813,6 +3813,46 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
                         lambda: f"{n}: {length}, IPv6",
                     )
 
+    def test_80_rtr_cache_reset(self):
+        """A cache that answers Cache Reset, then No Data Available (it just
+        started): the data we have is used until it expires, or until the
+        cache has a full set again; deleting the cache removes it."""
+        cli, b = self.vapi.cli, self.s["b"]
+        n = lambda: int(re.search(r"RPKI: (\d+) VRPs", cli("show bgp rpki"))[1])
+        b.cmd(
+            "rtr_start",
+            port=3328,
+            vrps=[["100.107.0.0", 16, 24, 65002]],
+            refuse_v1=True,
+        )
+        self.addCleanup(self._cli_quiet, f"bgp rpki cache {b.ip} del")
+        roa = "bgp rpki roa 100.108.0.0/16 max-length 24 origin-as 65003"
+        self.addCleanup(self._cli_quiet, roa + " del")
+
+        def no_data():
+            b.cmd("rtr_hang", on="no-data")
+            k = len(b.cmd("rtr_state")["queries"])
+            self.wait_for(
+                lambda: [2, 0] in b.cmd("rtr_state")["queries"][k:],
+                15,
+                "no Reset Query after Cache Reset",
+            )
+
+        cache = f"bgp rpki cache {b.ip} port 3328 refresh 2 retry 1 expire 10"
+        cli(cache)
+        self.wait_for(lambda: n() == 1, 20, "VRPs not loaded")
+        no_data()
+        cli(roa)  # the table is made again: the cache's data stays in it
+        self.assertEqual(n(), 2, "dropped before it expired")
+        self.wait_for(lambda: n() == 1, 20, "the data did not expire")
+        b.cmd("rtr_hang", on=False)
+        self.wait_for(lambda: n() == 2, 20, "not loaded again")
+
+        no_data()
+        cli(f"bgp rpki cache {b.ip} del")
+        self.assertEqual(n(), 1, "still there without the cache")
+
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)

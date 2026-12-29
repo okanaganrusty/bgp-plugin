@@ -1831,8 +1831,9 @@ penalty is below `reuse`. `show bgp dampening`, `clear bgp dampening`.
 [port <n>]` (default 323) connects to an RPKI-RTR cache: version 1, or 0
 when the cache refuses 1; Serial Notify, refresh, retry and expire (also of a
 cache that keeps its connection but does not answer) are
-handled, and IPv4 and IPv6 Prefix PDUs are used. `bgp rpki roa <prefix>/<len>
-max-length <n> origin-as <asn>` adds a static ROA, IPv4 or IPv6. Each IPv4
+handled. After a Cache Reset the data we have is used until the new set is
+complete, or until it expires. IPv4 and IPv6 Prefix PDUs are used.
+`bgp rpki roa <prefix>/<len> max-length <n> origin-as <asn>` adds a static ROA, IPv4 or IPv6. Each IPv4
 and IPv6 path gets a state: valid (flag `R`), invalid (`I`) or
 not-found. With `bgp rpki reject-invalid on` invalid paths are not used.
 Route-policies can `match rpki valid|invalid|not-found` (evaluated when the

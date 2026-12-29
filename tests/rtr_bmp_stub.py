@@ -47,7 +47,7 @@ class RtrCache:
         self.refuse_v1 = c.get("refuse_v1", False)
         self.refresh = c.get("refresh", 3600)
         self.retry = c.get("retry", 600)
-        self.hang = False
+        self.hang = False  # True; "no-data": like a cache that just started
         self.clients = []  # (sock, version)
         self.queries = []  # (type, version)
         self.srv = _listener(host, c.get("port", 3323))
@@ -114,7 +114,14 @@ class RtrCache:
                 body = _recv_exact(s, ln - 8) if ln > 8 else b""
                 with self.lock:
                     self.queries.append((t, v))
-                    if self.hang:
+                    if self.hang == "no-data" and (v == 0 or not self.refuse_v1):
+                        s.sendall(
+                            struct.pack("!BBHI", v, 8, 0, 8)
+                            if t == 1
+                            else struct.pack("!BBHIII", v, 10, 2, 16, 0, 0)
+                        )
+                        continue
+                    if self.hang is True:
                         continue
                     if v == 1 and self.refuse_v1:
                         txt = b"version 1 not supported"
