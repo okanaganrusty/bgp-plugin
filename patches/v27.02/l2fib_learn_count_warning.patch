@@ -1,0 +1,48 @@
+From ebad0f9d008f5baf9a2ea48a9f4e1463d08478a4 Mon Sep 17 00:00:00 2001
+Date: Thu, 10 Dec 2026 16:36:38 -0700
+Subject: [PATCH] l2: drop the learn count warning from l2fib_scan
+
+Upstream 6ad56defd made l2fib_scan skip writing its recounted learn
+count back when the data path learned or deleted a MAC while the scan
+was running, and log a warning each time it skips. With MAC events
+enabled the event scan runs every 100ms, so on a multi-worker node the
+skip, and the warning, happens on almost every MAC learned. The counts
+are corrected by the next scan without concurrent learning, so the
+warning is only log noise.
+
+Keep the guard, drop the warning.
+---
+ src/vnet/l2/l2_fib.c | 10 ++++------
+ 1 file changed, 4 insertions(+), 6 deletions(-)
+
+diff --git a/src/vnet/l2/l2_fib.c b/src/vnet/l2/l2_fib.c
+index 27534b565..0c30f1728 100644
+--- a/src/vnet/l2/l2_fib.c
++++ b/src/vnet/l2/l2_fib.c
+@@ -1258,6 +1258,10 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
+    *
+    * FIXME: this guard improves CI stability as the unit test is single-worker. It's not a true fix
+    * for multi-worker case.
++   *
++   * Skipping the writeback is expected whenever a MAC is learned or deleted during the scan, which
++   * is common on a multi-worker node with MAC events enabled (a scan every 100ms). The next scan
++   * without concurrent learning corrects the counts, so skip it silently.
+    */
+   if (l2learn_main.global_learn_count == global_at_start)
+     {
+@@ -1268,12 +1272,6 @@ l2fib_scan (vlib_main_t * vm, f64 start_time, u8 event_only)
+ 	    vec_elt (bd_learn_counts, bd_index);
+ 	}
+     }
+-  else
+-    {
+-      clib_warning ("Global learn count not updated due to datapath learning during l2fib_scan: "
+-		    "glc-at-start %d, glc-at-end %d",
+-		    global_at_start, l2learn_main.global_learn_count);
+-    }
+ 
+   if (mp)
+     {
+-- 
+2.42.1
+

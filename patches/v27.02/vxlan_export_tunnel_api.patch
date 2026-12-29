@@ -1,0 +1,43 @@
+From 758469151823b3a401c79826ff172ef6a24e92e8 Mon Sep 17 00:00:00 2001
+From: Russell McConnachie
+Date: Wed, 16 Dec 2026 14:04:58 -0700
+Subject: [PATCH] vxlan: export the tunnel API for other plugins
+
+Plugins are built with -fvisibility=hidden, so vlib_get_plugin_symbol()
+finds only symbols marked __clib_export. The BGP EVPN plugin creates and
+looks up VXLAN tunnels through vnet_vxlan_add_del_tunnel() and vxlan_main.
+Export both.
+
+Needed on VPP 26.10 and later. Without it the bgp plugin logs
+"EVPN dataplane disabled: vxlan_plugin.so is not loaded" and runs as a
+BGP speaker only: no VXLAN tunnel, L2FIB entry or EVPN FIB entry is
+programmed.
+---
+ src/plugins/vxlan/vxlan.h | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/src/plugins/vxlan/vxlan.h b/src/plugins/vxlan/vxlan.h
+index e319ae982..c88bfdcb9 100644
+--- a/src/plugins/vxlan/vxlan.h
++++ b/src/plugins/vxlan/vxlan.h
+@@ -184,7 +184,7 @@ typedef struct
+ 
+ } vxlan_main_t;
+ 
+-extern vxlan_main_t vxlan_main;
++__clib_export extern vxlan_main_t vxlan_main;
+ 
+ extern vlib_node_registration_t vxlan4_input_node;
+ extern vlib_node_registration_t vxlan6_input_node;
+@@ -212,7 +212,7 @@ typedef struct
+   u16 dst_port;
+ } vnet_vxlan_add_del_tunnel_args_t;
+ 
+-int vnet_vxlan_add_del_tunnel
++__clib_export int vnet_vxlan_add_del_tunnel
+   (vnet_vxlan_add_del_tunnel_args_t * a, u32 * sw_if_indexp);
+ 
+ void vnet_int_vxlan_bypass_mode (u32 sw_if_index, u8 is_ip6, u8 is_enable);
+-- 
+2.54.0 (Apple Git-157)
+

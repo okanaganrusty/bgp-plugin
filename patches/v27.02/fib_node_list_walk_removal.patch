@@ -1,0 +1,98 @@
+Subject: [PATCH] fib: a list walk survives the removal of its next element
+
+fib_node_list_walk is documented to be safe when nodes are removed during the
+walk, but it kept the index of the next element across the callback. The
+callback of a cover change can remove that element too: with two routes whose
+next hops are inside each other's prefixes, the withdrawal of one makes the
+other's next hop leave the same list. The walk then used a freed element: an
+assert in a debug image, elements of another list in a release image.
+
+  ip route add 10.1.0.0/16 via 10.1.1.129
+  ip route add 10.0.0.0/8 via 10.1.2.2
+  ip route del 10.1.0.0/16 via 10.1.1.129
+
+A removal now moves the walks that would visit the element next on to the one
+after it.
+---
+diff --git a/src/vnet/fib/fib_node_list.c b/src/vnet/fib/fib_node_list.c
+--- a/src/vnet/fib/fib_node_list.c
++++ b/src/vnet/fib/fib_node_list.c
+@@ -59,6 +59,26 @@
+ static fib_node_list_elt_t *fib_node_list_elt_pool;
+ static fib_node_list_head_t *fib_node_list_head_pool;
+ 
++/**
++ * The walks in progress, innermost first. A walk's callback can remove any
++ * element, not only the one it is given, so a removal moves the walks that
++ * would visit the element next on to the one after it. Main thread only.
++ */
++typedef struct fib_node_list_walk_t_
++{
++    /**
++     * The next element to visit
++     */
++    u32 sibling;
++
++    /**
++     * The walk this one is nested in
++     */
++    struct fib_node_list_walk_t_ *outer;
++} fib_node_list_walk_t;
++
++static fib_node_list_walk_t *fib_node_list_walks;
++
+ static index_t
+ fib_node_list_elt_get_index (fib_node_list_elt_t *elt)
+ {
+@@ -227,10 +247,17 @@
+ {
+     fib_node_list_head_t *head;
+     fib_node_list_elt_t *elt;
++    fib_node_list_walk_t *walk;
+ 
+     head = fib_node_list_head_get(list);
+     elt  = fib_node_list_elt_get(sibling);
+ 
++    for (walk = fib_node_list_walks; NULL != walk; walk = walk->outer)
++    {
++        if (walk->sibling == sibling)
++            walk->sibling = elt->fnle_next;
++    }
++
+     fib_node_list_extract(head, elt);
+ 
+     head->fnlh_n_elts--;
+@@ -348,7 +375,7 @@
+ {
+     fib_node_list_elt_t *elt;
+     fib_node_list_head_t *head;
+-    u32 sibling;
++    fib_node_list_walk_t walk;
+ 
+     if (FIB_NODE_INDEX_INVALID == list)
+     {
+@@ -356,16 +383,20 @@
+     }
+ 
+     head = fib_node_list_head_get(list);
+-    sibling = head->fnlh_head;
++    walk.sibling = head->fnlh_head;
++    walk.outer = fib_node_list_walks;
++    fib_node_list_walks = &walk;
+ 
+-    while (FIB_NODE_INDEX_INVALID != sibling)
++    while (FIB_NODE_INDEX_INVALID != walk.sibling)
+     {
+-        elt = fib_node_list_elt_get(sibling);
+-        sibling = elt->fnle_next;
++        elt = fib_node_list_elt_get(walk.sibling);
++        walk.sibling = elt->fnle_next;
+ 
+         if (WALK_STOP == fn(&elt->fnle_owner, args))
+             break;
+     }
++
++    fib_node_list_walks = walk.outer;
+ }
+ 
+ void
