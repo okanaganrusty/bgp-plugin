@@ -2709,7 +2709,10 @@ tree's release to it when not yet applied (see [VPP patches](#vpp-patches)),
 runs `make build`, then `make test EXTERN_TESTS=test/bgp TEST=…`.
 
 **Anywhere:** `./run_tests.sh --suite check` runs the speaker codec
-self-test, with no VPP needed.
+self-test, with no VPP needed. The GitHub workflow `check` runs it for each
+pull request, with the format of the C and Python code (`.clang-format` is
+VPP's), the shell scripts' syntax and the licence headers. It does not build
+VPP: run the suites yourself.
 
 In both modes, Python packages come from PyPI and Go modules from
 proxy.golang.org, unless `PIP_INDEX_URL` or `GOPROXY` is set (for example

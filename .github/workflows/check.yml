@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: Apache-2.0
+# What can be checked without building VPP. The test suites need a VPP build:
+# ./run_tests.sh
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install clang-format==19.1.7 black==26.5.1
+      - name: C format
+        run: clang-format --dry-run --Werror *.c *.h
+      - name: Python format
+        run: black -t py39 --check --diff tests
+      - name: Shell syntax
+        run: git ls-files '*.sh' | xargs -n1 bash -n
+      - name: Licence headers
+        run: |
+          missing=$(git ls-files '*.c' '*.h' '*.api' '*.py' '*.sh' '*.yml' '*.yaml' \
+            CMakeLists.txt | xargs grep -L 'SPDX-License-Identifier: Apache-2.0' || true)
+          [ -z "$missing" ] || { echo "no SPDX line: $missing"; exit 1; }
+      - name: Speaker self-test
+        run: ./run_tests.sh --suite check
