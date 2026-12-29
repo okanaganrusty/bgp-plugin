@@ -2391,10 +2391,17 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
   ip6_address_t mp_nh6 = { 0 }, mp_ll = { 0 };
   const char *mp_taw = 0;
 
+  /* An attribute that does not fit into the path attributes: treat-as-withdraw
+   * (RFC 7606 4). The NLRI after them is where the total length says. */
+  u8 overrun = 0;
+
   while (offset < attr_end)
     {
       if (offset + 2 > attr_end)
-	goto malformed;
+	{
+	  overrun = 1;
+	  break;
+	}
       u8 attr_flags = data[offset++];
       u8 attr_type = data[offset++];
       u16 attr_value_len;
@@ -2403,19 +2410,31 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
       if (attr_flags & BGP_ATTR_FLAG_EXTENDED)
 	{
 	  if (offset + 2 > attr_end)
-	    goto malformed;
+	    {
+	      overrun = 1;
+	      break;
+	    }
 	  attr_value_len = clib_net_to_host_u16 (*(u16 *) (data + offset));
 	  offset += 2;
 	}
       else
 	{
 	  if (offset + 1 > attr_end)
-	    goto malformed;
+	    {
+	      overrun = 1;
+	      break;
+	    }
 	  attr_value_len = data[offset++];
 	}
 
       if (offset + attr_value_len > attr_end)
-	goto malformed;
+	{
+	  /* Its routes, or the routes to withdraw, are not known */
+	  if (attr_type == BGP_ATTR_MP_REACH_NLRI || attr_type == BGP_ATTR_MP_UNREACH_NLRI)
+	    goto malformed;
+	  overrun = 1;
+	  break;
+	}
 
       u8 *v = data + offset;
 
@@ -2809,6 +2828,15 @@ bgp_parse_update (bgp_session_t *session, u8 *data, u32 len)
 	}
 
       offset += attr_value_len;
+    }
+
+  if (overrun)
+    {
+      /* No routes seen: they may be in what could not be parsed (RFC 7606 5.2) */
+      if (attr_end == len && !mp_nlri_len && !vec_len (evpn_reach))
+	goto malformed;
+      taw = "attribute length past the end of the path attributes";
+      offset = attr_end;
     }
 
   /* AGGREGATOR, with the 4-octet AS from a 2-octet speaker (RFC 6793) */

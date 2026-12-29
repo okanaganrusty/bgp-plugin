@@ -1568,9 +1568,12 @@ and an unrecognized well-known attribute resets the session (3/2). A known
 attribute with the wrong Optional or Transitive flag is malformed: MED,
 ORIGINATOR_ID, CLUSTER_LIST, the communities and PMSI withdraw the routes,
 AGGREGATOR and the AS4 attributes are discarded, and MP_REACH/MP_UNREACH reset
-the session (3/1). Lengths that do not fit the message reset the session with
-3/1, and NLRI that cannot be parsed (also withdrawn routes) with 3/10: there
-is no way to know which routes to withdraw. An internal peer whose BGP
+the session (3/1). An attribute longer than what is left of the path attributes
+withdraws the routes (RFC 7606 section 4); if it is MP_REACH or MP_UNREACH, or
+the UPDATE has no routes to withdraw, it resets the session (3/1). A withdrawn
+routes or total attribute length that does not fit the message resets the
+session with 3/1, and NLRI that cannot be parsed (also withdrawn routes) with
+3/10: there is no way to know which routes to withdraw. An internal peer whose BGP
 Identifier is our router-id is refused in its OPEN (2/3, RFC 6286): two
 routers with one router-id would also make the same route distinguishers.
 

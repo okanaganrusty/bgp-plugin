@@ -3972,6 +3972,38 @@ class TestBGPRfc(MultiSpeakerTopology, VppTestCase):
         cli("bgp peer-group CHK6 del")
 
 
+    def test_85_attribute_overrun(self):
+        """RFC 7606 4: an attribute longer than what is left of the path
+        attributes withdraws the UPDATE's routes and keeps the session; with
+        no routes in the UPDATE it is reset (5.2)."""
+        b = self.s["b"]
+        self.addCleanup(self.reset_peer, "b", True)
+        p = "100.185.0.0/16"
+        good = "40010100" + "4002060201" + "%08x" % 65002 + "400304" + "0a272703"
+
+        def update(attrs, nlri):
+            body = "0000" + "%04x" % (len(attrs) // 2) + attrs + nlri
+            return "ff" * 16 + "%04x" % (19 + len(body) // 2) + "02" + body
+
+        b.cmd("received", clear=True)
+        for what, bad in (
+            ("value", "c0080800010002"),
+            ("one octet", "c0"),
+            ("no length", "c008"),
+            ("extended length cut", "d00800"),
+        ):
+            b.cmd("raw", hex=update(good, "1064b9"))
+            self.wait_for(lambda: "b" in self.paths(p), 20, f"{what}: good")
+            b.cmd("raw", hex=update(good + bad, "1064b9"))
+            self.wait_for(lambda: "b" not in self.paths(p), 20, f"{what}: kept")
+            self.assertIn("Established", self.peer_row(b.ip), what)
+        self.assertEqual(b.cmd("received")["notifications"], [])
+        b.cmd("raw", hex=update(good + "c0080800010002", ""))
+        self.wait_for(
+            lambda: [3, 1] in b.cmd("received")["notifications"], 10, "no routes: no 3/1"
+        )
+
+
     def _cli_quiet(self, c):
         try:
             self.vapi.cli(c)
